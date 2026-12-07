@@ -167,11 +167,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const Icon(Icons.account_circle_rounded, size: 28),
                 const SizedBox(width: 10),
-                Text(
-                  'Google Account (Gmail + Drive Sync)',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Expanded(
+                  child: Text(
+                    'Google Account (Gmail + Drive Sync)',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
                 ),
               ],
             ),
@@ -325,17 +327,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const Icon(Icons.auto_awesome_rounded, size: 26),
                 const SizedBox(width: 10),
-                Text(
-                  'AI Email Reader',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Expanded(
+                  child: Text(
+                    'AI Email Reader',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<AiProviderType>(
               initialValue: selectedProvider,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'AI Provider',
                 border: OutlineInputBorder(),
@@ -344,9 +349,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 return DropdownMenuItem(
                   value: provider,
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(provider.displayName),
+                      Expanded(
+                        child: Text(
+                          provider.displayName,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -464,11 +473,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const Icon(Icons.fingerprint_rounded, size: 26),
                 const SizedBox(width: 10),
-                Text(
-                  'Rolling Scan Window & Fingerprints',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Expanded(
+                  child: Text(
+                    'Rolling Scan Window & Fingerprints',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
                 ),
               ],
             ),
@@ -546,14 +557,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 190,
+          Expanded(
+            flex: 4,
             child: Text(
               label,
               style: const TextStyle(fontWeight: FontWeight.w500),
             ),
           ),
-          Expanded(child: Text(value)),
+          const SizedBox(width: 8),
+          Expanded(flex: 5, child: Text(value)),
         ],
       ),
     );

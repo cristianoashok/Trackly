@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
+import 'package:trackly/ui/screens/settings_screen.dart';
 
 void main() {
   testWidgets('HomeScreen renders Trackly header and empty welcome actions',
@@ -63,5 +64,26 @@ void main() {
 
     expect(find.text('Stripe'), findsOneWidget);
     expect(find.text('Acme'), findsNothing);
+  });
+
+  testWidgets('SettingsScreen renders cleanly on narrow phone width without overflow',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final controller = TracklyController()..isInitialized = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(controller: controller),
+      ),
+    );
+
+    expect(find.text('Trackly Settings'), findsOneWidget);
+    expect(find.text('Google Account (Gmail + Drive Sync)'), findsOneWidget);
+    expect(find.text('AI Email Reader'), findsOneWidget);
   });
 }
