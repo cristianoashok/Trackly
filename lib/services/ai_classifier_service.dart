@@ -1,0 +1,297 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+import '../models/ai_provider.dart';
+import '../models/job_application.dart';
+import 'gmail_service.dart';
+
+/// Structured result returned by the email classifier (Gemini AI or Rules fallback).
+class AiEmailClassification {
+  final bool isJobEmail;
+  final String company;
+  final String role;
+  final JobStatus status;
+  final String summary;
+  final double confidence;
+
+  const AiEmailClassification({
+    required this.isJobEmail,
+    required this.company,
+    required this.role,
+    required this.status,
+    required this.summary,
+    required this.confidence,
+  });
+
+  factory AiEmailClassification.fromJson(Map<String, dynamic> json) {
+    return AiEmailClassification(
+      isJobEmail: json['isJobEmail'] == true,
+      company: (json['company'] as String? ?? '').trim(),
+      role: (json['role'] as String? ?? '').trim(),
+      status: JobStatus.fromString(json['status'] as String?),
+      summary: (json['summary'] as String? ?? '').trim(),
+      confidence: (json['confidence'] as num?)?.toDouble() ?? 0.8,
+    );
+  }
+}
+
+class AiConfigurationException implements Exception {
+  final String message;
+  const AiConfigurationException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Classifies candidate job emails using the configured AI API (Gemini active
+/// first; ChatGPT, Claude, and Copilot listed for future activation) or the
+/// offline rule-based fallback.
+class AiClassifierService {
+  final http.Client _client;
+
+  AiClassifierService({http.Client? client})
+      : _client = client ?? http.Client();
+
+  Future<AiEmailClassification> classifyEmail({
+    required GmailMessageData email,
+    required AiProviderType provider,
+    required String apiKey,
+  }) async {
+    switch (provider) {
+      case AiProviderType.gemini:
+        if (apiKey.trim().isEmpty) {
+          throw const AiConfigurationException(
+            'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
+          );
+        }
+        return _classifyWithGemini(email: email, apiKey: apiKey.trim());
+      case AiProviderType.rulesOnly:
+        return classifyWithRules(email);
+      case AiProviderType.chatgpt:
+      case AiProviderType.claude:
+      case AiProviderType.copilot:
+        throw AiConfigurationException(
+          '${provider.displayName} connector is listed and ready for a future update. For now, please select Google Gemini (free tier) or Basic Mode in Settings.',
+        );
+    }
+  }
+
+  Future<AiEmailClassification> _classifyWithGemini({
+    required GmailMessageData email,
+    required String apiKey,
+  }) async {
+    final uri = Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {'key': apiKey},
+    );
+
+    final prompt = '''
+You are a precise job-application email parser.
+Analyze the email below and return ONLY valid JSON with these exact keys:
+{
+  "isJobEmail": boolean,
+  "company": string,
+  "role": string,
+  "status": "applied" | "test" | "interview" | "offer" | "rejected",
+  "summary": string,
+  "confidence": number
+}
+
+Rules:
+- Set "isJobEmail" to true ONLY if this email is a confirmation of a job application you submitted OR an update/reply from a company/recruiter about a job application you applied to.
+- Set "isJobEmail" to false for job alert digests, newsletters, LinkedIn promotional emails, recruiter cold outreach for jobs you did not apply to, or unrelated emails.
+- "status" definitions:
+  - "applied": confirmation that your application was received/submitted.
+  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
+  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
+  - "offer": formal or verbal job offer.
+  - "rejected": application declined, not moving forward, or position filled.
+- "company": clean company name (e.g. "Stripe", not "Stripe Recruiting Team").
+- "role": job title if mentioned, otherwise "General Role".
+- "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
+- "confidence": 0.0 to 1.0.
+
+Email details:
+From: ${email.from}
+Subject: ${email.subject}
+Date: ${email.receivedAt.toIso8601String()}
+Body: ${email.bodyText}
+''';
+
+    final response = await _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+            ],
+          }
+        ],
+        'generationConfig': {
+          'temperature': 0.1,
+          'responseMimeType': 'application/json',
+        },
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
+    if (candidates.isEmpty) {
+      return classifyWithRules(email);
+    }
+
+    final content =
+        (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
+    final parts = content?['parts'] as List<dynamic>? ?? const [];
+    final rawText = parts.isNotEmpty
+        ? ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
+        : '';
+
+    final cleaned = rawText
+        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'```$', multiLine: true), '')
+        .trim();
+
+    final parsedJson = jsonDecode(cleaned) as Map<String, dynamic>;
+    return AiEmailClassification.fromJson(parsedJson);
+  }
+
+  /// Offline keyword-based fallback classifier (no AI API required).
+  static AiEmailClassification classifyWithRules(GmailMessageData email) {
+    final text = '${email.subject} ${email.bodyText}'.toLowerCase();
+
+    // Skip obvious job alert digests / newsletters.
+    if (text.contains('jobs you might like') ||
+        text.contains('new jobs matching') ||
+        text.contains('job alert') ||
+        text.contains('recommended jobs') ||
+        text.contains('top job picks')) {
+      return const AiEmailClassification(
+        isJobEmail: false,
+        company: '',
+        role: '',
+        status: JobStatus.applied,
+        summary: 'Job alert digest ignored',
+        confidence: 0.9,
+      );
+    }
+
+    JobStatus? status;
+    String summary = email.subject;
+
+    if (text.contains('job offer') ||
+        text.contains('pleased to offer') ||
+        text.contains('excited to offer') ||
+        text.contains('offer letter')) {
+      status = JobStatus.offer;
+      summary = 'Job offer update received';
+    } else if (text.contains('unfortunately') ||
+        text.contains('not be moving forward') ||
+        text.contains('move forward with other') ||
+        text.contains('other candidates') ||
+        text.contains('decided not to proceed') ||
+        text.contains('position has been filled') ||
+        text.contains('not selected')) {
+      status = JobStatus.rejected;
+      summary = 'Application not moving forward';
+    } else if (text.contains('interview') ||
+        text.contains('schedule a call') ||
+        text.contains('speak with you') ||
+        text.contains('chat with our team') ||
+        text.contains('meet with')) {
+      status = JobStatus.interview;
+      summary = 'Interview or call invitation';
+    } else if (text.contains('assessment') ||
+        text.contains('coding challenge') ||
+        text.contains('online test') ||
+        text.contains('hackerrank') ||
+        text.contains('codility') ||
+        text.contains('codesignal') ||
+        text.contains('take-home')) {
+      status = JobStatus.test;
+      summary = 'Assessment or test invitation';
+    } else if (text.contains('thank you for applying') ||
+        text.contains('thanks for applying') ||
+        text.contains('application was sent') ||
+        text.contains('application received') ||
+        text.contains('received your application') ||
+        text.contains('we received your resume')) {
+      status = JobStatus.applied;
+      summary = 'Application confirmation received';
+    }
+
+    if (status == null) {
+      return const AiEmailClassification(
+        isJobEmail: false,
+        company: '',
+        role: '',
+        status: JobStatus.applied,
+        summary: 'Not a clear job application update',
+        confidence: 0.4,
+      );
+    }
+
+    final company = _guessCompanyFromSender(email.from, email.subject);
+    final role = _guessRoleFromSubject(email.subject);
+
+    return AiEmailClassification(
+      isJobEmail: true,
+      company: company,
+      role: role,
+      status: status,
+      summary: summary,
+      confidence: 0.65,
+    );
+  }
+
+  static String _guessCompanyFromSender(String from, String subject) {
+    final displayMatch = RegExp(r'^"?([^"<]+)"?\s*<').firstMatch(from);
+    if (displayMatch != null) {
+      final rawName = displayMatch.group(1)!.trim();
+      final cleaned = rawName
+          .replaceAll(
+            RegExp(r'\b(recruiting|talent|careers|jobs|hr|team|no-reply|noreply)\b',
+                caseSensitive: false),
+            '',
+          )
+          .trim();
+      if (cleaned.isNotEmpty) return cleaned;
+    }
+
+    final domainMatch = RegExp(r'@([a-zA-Z0-9-]+)\.').firstMatch(from);
+    if (domainMatch != null) {
+      final domain = domainMatch.group(1)!;
+      if (!{'gmail', 'yahoo', 'outlook', 'greenhouse', 'lever', 'workday', 'linkedin'}
+          .contains(domain.toLowerCase())) {
+        return domain[0].toUpperCase() + domain.substring(1);
+      }
+    }
+
+    final atMatch = RegExp(r'\bat\s+([A-Z][A-Za-z0-9& ]{1,30})').firstMatch(subject);
+    if (atMatch != null) {
+      return atMatch.group(1)!.trim();
+    }
+
+    return 'Unknown Company';
+  }
+
+  static String _guessRoleFromSubject(String subject) {
+    final forMatch =
+        RegExp(r'\bfor\s+(?:the\s+)?([^–\-|]{3,45})', caseSensitive: false)
+            .firstMatch(subject);
+    if (forMatch != null) {
+      return forMatch.group(1)!.trim();
+    }
+    return 'General Role';
+  }
+}

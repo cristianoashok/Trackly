@@ -1,0 +1,382 @@
+import '../models/ai_provider.dart';
+import '../models/app_data.dart';
+import '../models/email_fingerprint.dart';
+import '../models/job_application.dart';
+import 'ai_classifier_service.dart';
+import 'gmail_service.dart';
+
+/// Live progress emitted while scanning Gmail and classifying new emails.
+class ScanProgress {
+  final int totalListed;
+  final int skippedFingerprinted;
+  final int ignoredNonJob;
+  final int analyzedWithAi;
+  final int jobsAdded;
+  final int jobsUpdated;
+  final String message;
+
+  const ScanProgress({
+    this.totalListed = 0,
+    this.skippedFingerprinted = 0,
+    this.ignoredNonJob = 0,
+    this.analyzedWithAi = 0,
+    this.jobsAdded = 0,
+    this.jobsUpdated = 0,
+    this.message = 'Starting scan...',
+  });
+}
+
+/// Summary returned when a scan completes.
+class ScanResult {
+  final TracklyCloudData updatedData;
+  final DateTime windowStart;
+  final DateTime windowEnd;
+  final int totalCheckedInWindow;
+  final int skippedFingerprinted;
+  final int newlyFingerprinted;
+  final int jobsAdded;
+  final int jobsUpdated;
+
+  const ScanResult({
+    required this.updatedData,
+    required this.windowStart,
+    required this.windowEnd,
+    required this.totalCheckedInWindow,
+    required this.skippedFingerprinted,
+    required this.newlyFingerprinted,
+    required this.jobsAdded,
+    required this.jobsUpdated,
+  });
+}
+
+/// Coordinates rolling-window Gmail queries, SHA-256 email fingerprinting,
+/// AI email classification, and smart job matching/updating.
+class JobScannerService {
+  final GmailService _gmailService;
+  final AiClassifierService _aiClassifier;
+
+  JobScannerService({
+    GmailService? gmailService,
+    AiClassifierService? aiClassifier,
+  })  : _gmailService = gmailService ?? GmailService(),
+        _aiClassifier = aiClassifier ?? AiClassifierService();
+
+  Future<ScanResult> runScan({
+    required String accessToken,
+    required TracklyCloudData currentData,
+    required AiProviderType aiProvider,
+    required String apiKey,
+    DateTime? nowOverride,
+    void Function(ScanProgress progress)? onProgress,
+  }) async {
+    final now = nowOverride ?? DateTime.now();
+    final effectiveStart = currentData.computeEffectiveQueryStartDate();
+    if (effectiveStart == null) {
+      throw StateError(
+        'Scan start date is not set yet. Please pick when you started applying.',
+      );
+    }
+
+    final normalizedStart = DateTime(
+      effectiveStart.year,
+      effectiveStart.month,
+      effectiveStart.day,
+    );
+
+    onProgress?.call(const ScanProgress(
+      message: 'Checking Gmail for new emails...',
+    ));
+
+    final messageIds = await _gmailService.listMessageIds(
+      accessToken: accessToken,
+      effectiveStartDate: normalizedStart,
+    );
+
+    final workingJobs = List<JobApplication>.from(currentData.jobs);
+    final workingFingerprints =
+        Map<String, EmailFingerprint>.from(currentData.fingerprints);
+    final trackedThreadIds = workingJobs
+        .map((j) => j.sourceThreadId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    int skippedFingerprinted = 0;
+    int ignoredNonJob = 0;
+    int analyzedWithAi = 0;
+    int jobsAdded = 0;
+    int jobsUpdated = 0;
+    int newlyFingerprinted = 0;
+
+    // Process oldest -> newest so timeline updates (Applied -> Test -> Interview)
+    // land in natural chronological order.
+    for (final messageId in messageIds.reversed) {
+      if (workingFingerprints.containsKey(messageId)) {
+        skippedFingerprinted++;
+        onProgress?.call(ScanProgress(
+          totalListed: messageIds.length,
+          skippedFingerprinted: skippedFingerprinted,
+          ignoredNonJob: ignoredNonJob,
+          analyzedWithAi: analyzedWithAi,
+          jobsAdded: jobsAdded,
+          jobsUpdated: jobsUpdated,
+          message:
+              'Skipped $skippedFingerprinted already-fingerprinted emails...',
+        ));
+        continue;
+      }
+
+      final email = await _gmailService.fetchMessage(
+        accessToken: accessToken,
+        messageId: messageId,
+      );
+
+      final hash = EmailFingerprint.computeHash(
+        messageId: email.id,
+        subject: email.subject,
+        internalDateMs: email.internalDateMs,
+      );
+
+      // Respect exact local start date boundary.
+      if (email.receivedAt.isBefore(normalizedStart)) {
+        workingFingerprints[email.id] = EmailFingerprint(
+          messageId: email.id,
+          contentHash: hash,
+          scannedAt: now,
+          outcome: FingerprintOutcome.ignored,
+        );
+        newlyFingerprinted++;
+        ignoredNonJob++;
+        continue;
+      }
+
+      if (!GmailService.looksPotentiallyJobRelated(
+        email,
+        trackedThreadIds: trackedThreadIds,
+      )) {
+        workingFingerprints[email.id] = EmailFingerprint(
+          messageId: email.id,
+          contentHash: hash,
+          scannedAt: now,
+          outcome: FingerprintOutcome.ignored,
+        );
+        newlyFingerprinted++;
+        ignoredNonJob++;
+        continue;
+      }
+
+      analyzedWithAi++;
+      onProgress?.call(ScanProgress(
+        totalListed: messageIds.length,
+        skippedFingerprinted: skippedFingerprinted,
+        ignoredNonJob: ignoredNonJob,
+        analyzedWithAi: analyzedWithAi,
+        jobsAdded: jobsAdded,
+        jobsUpdated: jobsUpdated,
+        message: 'Reading "${_truncate(email.subject, 36)}"...',
+      ));
+
+      final result = await _aiClassifier.classifyEmail(
+        email: email,
+        provider: aiProvider,
+        apiKey: apiKey,
+      );
+
+      if (!result.isJobEmail || result.company.trim().isEmpty) {
+        workingFingerprints[email.id] = EmailFingerprint(
+          messageId: email.id,
+          contentHash: hash,
+          scannedAt: now,
+          outcome: FingerprintOutcome.ignored,
+        );
+        newlyFingerprinted++;
+        ignoredNonJob++;
+        continue;
+      }
+
+      final matchIndex = _findMatchingJobIndex(
+        jobs: workingJobs,
+        threadId: email.threadId,
+        company: result.company,
+        role: result.role,
+      );
+
+      late final String matchedJobId;
+      if (matchIndex >= 0) {
+        final existing = workingJobs[matchIndex];
+        matchedJobId = existing.id;
+        workingJobs[matchIndex] = _applyEmailUpdate(
+          existing: existing,
+          email: email,
+          classification: result,
+        );
+        jobsUpdated++;
+      } else {
+        matchedJobId = 'job_${email.id}';
+        final cleanRole =
+            result.role.isEmpty ? 'General Role' : result.role;
+        final newJob = JobApplication(
+          id: matchedJobId,
+          company: result.company,
+          role: cleanRole,
+          status: result.status,
+          appliedDate: email.receivedAt,
+          lastUpdated: email.receivedAt,
+          latestNote: result.summary.isNotEmpty
+              ? result.summary
+              : 'Status: ${result.status.label}',
+          sourceThreadId: email.threadId,
+          lastEmailSubject: email.subject,
+          timeline: [
+            JobTimelineEvent(
+              status: result.status,
+              date: email.receivedAt,
+              note: result.summary,
+              emailSubject: email.subject,
+              emailId: email.id,
+            ),
+          ],
+        );
+        workingJobs.add(newJob);
+        if (email.threadId.isNotEmpty) {
+          trackedThreadIds.add(email.threadId);
+        }
+        jobsAdded++;
+      }
+
+      workingFingerprints[email.id] = EmailFingerprint(
+        messageId: email.id,
+        contentHash: hash,
+        scannedAt: now,
+        outcome: FingerprintOutcome.processed,
+        matchedJobId: matchedJobId,
+      );
+      newlyFingerprinted++;
+    }
+
+    workingJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+
+    final updatedData = currentData.copyWith(
+      lastScanDate: DateTime(now.year, now.month, now.day),
+      updatedAt: now,
+      jobs: workingJobs,
+      fingerprints: workingFingerprints,
+    );
+
+    return ScanResult(
+      updatedData: updatedData,
+      windowStart: normalizedStart,
+      windowEnd: now,
+      totalCheckedInWindow: messageIds.length,
+      skippedFingerprinted: skippedFingerprinted,
+      newlyFingerprinted: newlyFingerprinted,
+      jobsAdded: jobsAdded,
+      jobsUpdated: jobsUpdated,
+    );
+  }
+
+  static JobApplication _applyEmailUpdate({
+    required JobApplication existing,
+    required GmailMessageData email,
+    required AiEmailClassification classification,
+  }) {
+    final alreadyHasEvent =
+        existing.timeline.any((event) => event.emailId == email.id);
+    final updatedTimeline = List<JobTimelineEvent>.from(existing.timeline);
+    if (!alreadyHasEvent) {
+      updatedTimeline.add(
+        JobTimelineEvent(
+          status: classification.status,
+          date: email.receivedAt,
+          note: classification.summary,
+          emailSubject: email.subject,
+          emailId: email.id,
+        ),
+      );
+      updatedTimeline.sort((a, b) => a.date.compareTo(b.date));
+    }
+
+    final shouldAdvanceStatus =
+        classification.status.progressionRank >= existing.status.progressionRank ||
+            email.receivedAt.isAfter(existing.lastUpdated);
+
+    final nextStatus =
+        shouldAdvanceStatus ? classification.status : existing.status;
+
+    final nextRole = (existing.role == 'General Role' || existing.role.isEmpty) &&
+            classification.role.isNotEmpty
+        ? classification.role
+        : existing.role;
+
+    final isNewerEmail = email.receivedAt.isAfter(existing.lastUpdated);
+
+    return existing.copyWith(
+      role: nextRole,
+      status: nextStatus,
+      appliedDate: email.receivedAt.isBefore(existing.appliedDate)
+          ? email.receivedAt
+          : existing.appliedDate,
+      lastUpdated: isNewerEmail ? email.receivedAt : existing.lastUpdated,
+      latestNote: isNewerEmail && classification.summary.isNotEmpty
+          ? classification.summary
+          : existing.latestNote,
+      sourceThreadId: existing.sourceThreadId ?? email.threadId,
+      lastEmailSubject:
+          isNewerEmail ? email.subject : existing.lastEmailSubject,
+      timeline: updatedTimeline,
+    );
+  }
+
+  static int _findMatchingJobIndex({
+    required List<JobApplication> jobs,
+    required String threadId,
+    required String company,
+    required String role,
+  }) {
+    if (threadId.isNotEmpty) {
+      final byThread = jobs.indexWhere((j) => j.sourceThreadId == threadId);
+      if (byThread >= 0) return byThread;
+    }
+
+    final targetCompany = _normalize(company);
+    final targetRole = _normalize(role);
+    if (targetCompany.isEmpty) return -1;
+
+    final companyMatches = <int>[];
+    for (var i = 0; i < jobs.length; i++) {
+      final jobCompany = _normalize(jobs[i].company);
+      if (jobCompany == targetCompany ||
+          jobCompany.contains(targetCompany) ||
+          targetCompany.contains(jobCompany)) {
+        companyMatches.add(i);
+      }
+    }
+
+    if (companyMatches.isEmpty) return -1;
+    if (companyMatches.length == 1) return companyMatches.first;
+
+    // Multiple applications at the same company -> match by role text.
+    for (final idx in companyMatches) {
+      final jobRole = _normalize(jobs[idx].role);
+      if (targetRole.isNotEmpty &&
+          (jobRole == targetRole ||
+              jobRole.contains(targetRole) ||
+              targetRole.contains(jobRole))) {
+        return idx;
+      }
+    }
+
+    return companyMatches.first;
+  }
+
+  static String _normalize(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+  }
+
+  static String _truncate(String value, int maxLen) {
+    if (value.length <= maxLen) return value;
+    return '${value.substring(0, maxLen - 1)}…';
+  }
+}

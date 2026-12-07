@@ -1,0 +1,175 @@
+import '../models/ai_provider.dart';
+import '../models/app_data.dart';
+import 'storage/local_store_stub.dart'
+    if (dart.library.io) 'storage/local_store_io.dart';
+
+/// Persists device-local settings, API keys, OAuth credentials, and the local
+/// cached copy of [TracklyCloudData] across Windows, Android, and Web.
+class SettingsService {
+  static const _keyCloudData = 'cloudData';
+  static const _keyAiProvider = 'aiProvider';
+  static const _keyApiKeys = 'apiKeys';
+  static const _keyCopilotEndpoint = 'copilotEndpoint';
+  static const _keyGoogleClientId = 'googleClientId';
+  static const _keyGoogleClientSecret = 'googleClientSecret';
+  static const _keyAccessToken = 'oauthAccessToken';
+  static const _keyRefreshToken = 'oauthRefreshToken';
+  static const _keyTokenExpiry = 'oauthTokenExpiry';
+  static const _keyUserEmail = 'userEmail';
+  static const _keyUserName = 'userName';
+  static const _keyDriveFileId = 'driveFileId';
+
+  Map<String, dynamic>? _cache;
+
+  Future<Map<String, dynamic>> _loadMap() async {
+    return _cache ??= await readLocalStore();
+  }
+
+  Future<void> _saveMap(Map<String, dynamic> map) async {
+    _cache = map;
+    await writeLocalStore(map);
+  }
+
+  Future<TracklyCloudData> loadCloudData() async {
+    final map = await _loadMap();
+    final raw = map[_keyCloudData];
+    if (raw is Map<String, dynamic>) {
+      try {
+        return TracklyCloudData.fromJson(raw);
+      } catch (_) {}
+    }
+    return TracklyCloudData.empty();
+  }
+
+  Future<void> saveCloudData(TracklyCloudData data) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyCloudData] = data.toJson();
+    await _saveMap(map);
+  }
+
+  Future<AiProviderType> loadSelectedAiProvider() async {
+    final map = await _loadMap();
+    return AiProviderType.fromString(map[_keyAiProvider] as String?);
+  }
+
+  Future<void> saveSelectedAiProvider(AiProviderType provider) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyAiProvider] = provider.name;
+    await _saveMap(map);
+  }
+
+  Future<String> loadApiKey(AiProviderType provider) async {
+    final map = await _loadMap();
+    final keys = map[_keyApiKeys];
+    if (keys is Map<String, dynamic>) {
+      return keys[provider.name] as String? ?? '';
+    }
+    return '';
+  }
+
+  Future<void> saveApiKey(AiProviderType provider, String key) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    final existing = map[_keyApiKeys] is Map<String, dynamic>
+        ? Map<String, dynamic>.from(map[_keyApiKeys] as Map<String, dynamic>)
+        : <String, dynamic>{};
+    existing[provider.name] = key.trim();
+    map[_keyApiKeys] = existing;
+    await _saveMap(map);
+  }
+
+  Future<String> loadCopilotEndpoint() async {
+    final map = await _loadMap();
+    return map[_keyCopilotEndpoint] as String? ??
+        'https://models.inference.ai.azure.com/chat/completions';
+  }
+
+  Future<void> saveCopilotEndpoint(String endpoint) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyCopilotEndpoint] = endpoint.trim();
+    await _saveMap(map);
+  }
+
+  Future<String> loadGoogleClientId() async {
+    final map = await _loadMap();
+    return map[_keyGoogleClientId] as String? ?? '';
+  }
+
+  Future<void> saveGoogleClientId(String clientId) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyGoogleClientId] = clientId.trim();
+    await _saveMap(map);
+  }
+
+  Future<String> loadGoogleClientSecret() async {
+    final map = await _loadMap();
+    return map[_keyGoogleClientSecret] as String? ?? '';
+  }
+
+  Future<void> saveGoogleClientSecret(String clientSecret) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyGoogleClientSecret] = clientSecret.trim();
+    await _saveMap(map);
+  }
+
+  Future<String?> loadDriveFileId() async {
+    final map = await _loadMap();
+    return map[_keyDriveFileId] as String?;
+  }
+
+  Future<void> saveDriveFileId(String? fileId) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    if (fileId == null || fileId.isEmpty) {
+      map.remove(_keyDriveFileId);
+    } else {
+      map[_keyDriveFileId] = fileId;
+    }
+    await _saveMap(map);
+  }
+
+  Future<({
+    String? accessToken,
+    String? refreshToken,
+    DateTime? expiry,
+    String? email,
+    String? name,
+  })> loadOAuthSession() async {
+    final map = await _loadMap();
+    final expiryStr = map[_keyTokenExpiry] as String?;
+    return (
+      accessToken: map[_keyAccessToken] as String?,
+      refreshToken: map[_keyRefreshToken] as String?,
+      expiry: expiryStr != null ? DateTime.tryParse(expiryStr) : null,
+      email: map[_keyUserEmail] as String?,
+      name: map[_keyUserName] as String?,
+    );
+  }
+
+  Future<void> saveOAuthSession({
+    required String accessToken,
+    String? refreshToken,
+    required DateTime expiry,
+    String? email,
+    String? name,
+  }) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyAccessToken] = accessToken;
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      map[_keyRefreshToken] = refreshToken;
+    }
+    map[_keyTokenExpiry] = expiry.toUtc().toIso8601String();
+    if (email != null) map[_keyUserEmail] = email;
+    if (name != null) map[_keyUserName] = name;
+    await _saveMap(map);
+  }
+
+  Future<void> clearOAuthSession() async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map.remove(_keyAccessToken);
+    map.remove(_keyRefreshToken);
+    map.remove(_keyTokenExpiry);
+    map.remove(_keyUserEmail);
+    map.remove(_keyUserName);
+    map.remove(_keyDriveFileId);
+    await _saveMap(map);
+  }
+}

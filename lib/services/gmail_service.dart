@@ -1,0 +1,289 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+/// Decoded email data fetched from Gmail API (read-only).
+class GmailMessageData {
+  final String id;
+  final String threadId;
+  final String subject;
+  final String from;
+  final String snippet;
+  final String bodyText;
+  final DateTime receivedAt;
+  final String internalDateMs;
+
+  const GmailMessageData({
+    required this.id,
+    required this.threadId,
+    required this.subject,
+    required this.from,
+    required this.snippet,
+    required this.bodyText,
+    required this.receivedAt,
+    required this.internalDateMs,
+  });
+}
+
+/// Read-only Gmail API client with rolling-window search and lightweight
+/// pre-filtering before AI classification.
+class GmailService {
+  final http.Client _client;
+
+  GmailService({http.Client? client}) : _client = client ?? http.Client();
+
+  Map<String, String> _headers(String accessToken) => {
+        'Authorization': 'Bearer $accessToken',
+      };
+
+  /// Builds a Gmail `q` search query starting 1 day before [effectiveStartDate]
+  /// to eliminate timezone boundary misses; exact local-date filtering is
+  /// applied after reading `internalDate`.
+  static String buildGmailQuery(DateTime effectiveStartDate) {
+    final queryDate = DateTime(
+      effectiveStartDate.year,
+      effectiveStartDate.month,
+      effectiveStartDate.day,
+    ).subtract(const Duration(days: 1));
+    final y = queryDate.year.toString().padLeft(4, '0');
+    final m = queryDate.month.toString().padLeft(2, '0');
+    final d = queryDate.day.toString().padLeft(2, '0');
+    return 'after:$y/$m/$d -in:chats -in:drafts -in:spam -in:trash';
+  }
+
+  /// Lists Gmail message IDs inside the rolling date window.
+  Future<List<String>> listMessageIds({
+    required String accessToken,
+    required DateTime effectiveStartDate,
+    int maxMessages = 150,
+  }) async {
+    final query = buildGmailQuery(effectiveStartDate);
+    final ids = <String>[];
+    String? pageToken;
+
+    while (ids.length < maxMessages) {
+      final remaining = maxMessages - ids.length;
+      final pageSize = remaining > 100 ? 100 : remaining;
+      final params = <String, String>{
+        'q': query,
+        'maxResults': pageSize.toString(),
+        'pageToken': ?pageToken,
+      };
+      final uri = Uri.https(
+        'gmail.googleapis.com',
+        '/gmail/v1/users/me/messages',
+        params,
+      );
+      final response = await _client.get(uri, headers: _headers(accessToken));
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Gmail search failed (${response.statusCode}): ${response.body}',
+        );
+      }
+
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final messages = decoded['messages'] as List<dynamic>? ?? const [];
+      for (final item in messages) {
+        if (item is Map<String, dynamic> && item['id'] is String) {
+          ids.add(item['id'] as String);
+        }
+      }
+
+      pageToken = decoded['nextPageToken'] as String?;
+      if (pageToken == null || pageToken.isEmpty || messages.isEmpty) {
+        break;
+      }
+    }
+
+    return ids;
+  }
+
+  /// Fetches full message headers and readable text snippet for a single email.
+  Future<GmailMessageData> fetchMessage({
+    required String accessToken,
+    required String messageId,
+  }) async {
+    final uri = Uri.https(
+      'gmail.googleapis.com',
+      '/gmail/v1/users/me/messages/$messageId',
+      {'format': 'full'},
+    );
+    final response = await _client.get(uri, headers: _headers(accessToken));
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Failed to read email $messageId (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final threadId = decoded['threadId'] as String? ?? '';
+    final snippet = _unescapeHtml(decoded['snippet'] as String? ?? '');
+    final internalDateMs = decoded['internalDate'] as String? ?? '0';
+    final millis = int.tryParse(internalDateMs) ?? 0;
+    final receivedAt = millis > 0
+        ? DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true).toLocal()
+        : DateTime.now();
+
+    final payload = decoded['payload'] as Map<String, dynamic>? ?? const {};
+    final headers = payload['headers'] as List<dynamic>? ?? const [];
+
+    String subject = '(No subject)';
+    String from = '';
+    for (final header in headers) {
+      if (header is Map<String, dynamic>) {
+        final name = (header['name'] as String? ?? '').toLowerCase();
+        final value = header['value'] as String? ?? '';
+        if (name == 'subject' && value.trim().isNotEmpty) {
+          subject = value.trim();
+        } else if (name == 'from') {
+          from = value.trim();
+        }
+      }
+    }
+
+    final extractedBody = _extractBodyText(payload);
+    final bodyText = extractedBody.isNotEmpty ? extractedBody : snippet;
+    final trimmedBody =
+        bodyText.length > 2600 ? bodyText.substring(0, 2600) : bodyText;
+
+    return GmailMessageData(
+      id: messageId,
+      threadId: threadId,
+      subject: subject,
+      from: from,
+      snippet: snippet,
+      bodyText: trimmedBody,
+      receivedAt: receivedAt,
+      internalDateMs: internalDateMs,
+    );
+  }
+
+  /// Fast, zero-cost pre-filter so obvious non-job emails (e.g. bank alerts,
+  /// shipping notices) are fingerprinted as ignored without calling the AI API.
+  static bool looksPotentiallyJobRelated(
+    GmailMessageData msg, {
+    Set<String> trackedThreadIds = const {},
+  }) {
+    if (trackedThreadIds.contains(msg.threadId)) {
+      return true;
+    }
+
+    final haystack =
+        '${msg.subject} ${msg.from} ${msg.snippet} ${msg.bodyText}'.toLowerCase();
+
+    const keywords = [
+      'application',
+      'applied',
+      'applying',
+      'candidate',
+      'position',
+      'role',
+      'career',
+      'careers',
+      'job',
+      'interview',
+      'assessment',
+      'coding challenge',
+      'technical screen',
+      'take-home',
+      'hackerrank',
+      'codility',
+      'codesignal',
+      'hirevue',
+      'offer',
+      'recruiter',
+      'recruiting',
+      'recruitment',
+      'talent',
+      'hiring',
+      'next steps',
+      'unfortunately',
+      'moving forward',
+      'other candidates',
+      'thank you for your interest',
+      'greenhouse',
+      'lever.co',
+      'workday',
+      'ashbyhq',
+      'icims',
+      'smartrecruiters',
+      'linkedin',
+      'indeed',
+      'glassdoor',
+      'wellfound',
+      'ziprecruiter',
+    ];
+
+    for (final kw in keywords) {
+      if (haystack.contains(kw)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _extractBodyText(Map<String, dynamic> payload) {
+    final plainParts = <String>[];
+    final htmlParts = <String>[];
+
+    void walk(Map<String, dynamic> part) {
+      final mimeType = (part['mimeType'] as String? ?? '').toLowerCase();
+      final body = part['body'] as Map<String, dynamic>?;
+      final data = body?['data'] as String?;
+
+      if (data != null && data.isNotEmpty) {
+        final decoded = _decodeBase64Url(data);
+        if (mimeType == 'text/plain') {
+          plainParts.add(decoded);
+        } else if (mimeType == 'text/html') {
+          htmlParts.add(_stripHtml(decoded));
+        }
+      }
+
+      final parts = part['parts'] as List<dynamic>?;
+      if (parts != null) {
+        for (final child in parts) {
+          if (child is Map<String, dynamic>) {
+            walk(child);
+          }
+        }
+      }
+    }
+
+    walk(payload);
+
+    final raw = plainParts.isNotEmpty
+        ? plainParts.join('\n')
+        : htmlParts.join('\n');
+    return raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String _decodeBase64Url(String input) {
+    try {
+      final normalized = base64Url.normalize(input);
+      return utf8.decode(base64Url.decode(normalized), allowMalformed: true);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String _stripHtml(String html) {
+    return _unescapeHtml(
+      html
+          .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true), ' ')
+          .replaceAll(RegExp(r'<script[^>]*>.*?</script>', dotAll: true), ' ')
+          .replaceAll(RegExp(r'<[^>]+>'), ' '),
+    );
+  }
+
+  static String _unescapeHtml(String text) {
+    return text
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+}

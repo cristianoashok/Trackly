@@ -1,0 +1,248 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Status stages for a tracked job application.
+enum JobStatus {
+  applied,
+  test,
+  interview,
+  offer,
+  rejected;
+
+  String get label {
+    switch (this) {
+      case JobStatus.applied:
+        return 'Applied';
+      case JobStatus.test:
+        return 'Test';
+      case JobStatus.interview:
+        return 'Interview';
+      case JobStatus.offer:
+        return 'Offer';
+      case JobStatus.rejected:
+        return 'Rejected';
+    }
+  }
+
+  Color get color {
+    switch (this) {
+      case JobStatus.applied:
+        return const Color(0xFF2563EB); // Blue
+      case JobStatus.test:
+        return const Color(0xFFD97706); // Amber
+      case JobStatus.interview:
+        return const Color(0xFF7C3AED); // Purple
+      case JobStatus.offer:
+        return const Color(0xFF16A34A); // Green
+      case JobStatus.rejected:
+        return const Color(0xFFDC2626); // Red
+    }
+  }
+
+  Color get backgroundColor => color.withValues(alpha: 0.12);
+
+  IconData get icon {
+    switch (this) {
+      case JobStatus.applied:
+        return Icons.send_rounded;
+      case JobStatus.test:
+        return Icons.assignment_rounded;
+      case JobStatus.interview:
+        return Icons.groups_rounded;
+      case JobStatus.offer:
+        return Icons.celebration_rounded;
+      case JobStatus.rejected:
+        return Icons.cancel_outlined;
+    }
+  }
+
+  /// Progression order used to avoid accidentally regressing an Offer/Interview
+  /// back to Applied if an older confirmation email arrives late.
+  int get progressionRank {
+    switch (this) {
+      case JobStatus.applied:
+        return 1;
+      case JobStatus.test:
+        return 2;
+      case JobStatus.interview:
+        return 3;
+      case JobStatus.offer:
+        return 4;
+      case JobStatus.rejected:
+        return 5;
+    }
+  }
+
+  static JobStatus fromString(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    if (normalized.contains('offer')) return JobStatus.offer;
+    if (normalized.contains('interview')) return JobStatus.interview;
+    if (normalized.contains('test') ||
+        normalized.contains('assessment') ||
+        normalized.contains('challenge')) {
+      return JobStatus.test;
+    }
+    if (normalized.contains('reject') || normalized.contains('declin')) {
+      return JobStatus.rejected;
+    }
+    return JobStatus.applied;
+  }
+}
+
+/// One milestone event in a job application's timeline.
+class JobTimelineEvent {
+  final JobStatus status;
+  final DateTime date;
+  final String note;
+  final String? emailSubject;
+  final String? emailId;
+
+  const JobTimelineEvent({
+    required this.status,
+    required this.date,
+    required this.note,
+    this.emailSubject,
+    this.emailId,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'status': status.name,
+        'date': date.toUtc().toIso8601String(),
+        'note': note,
+        if (emailSubject != null) 'emailSubject': emailSubject,
+        if (emailId != null) 'emailId': emailId,
+      };
+
+  factory JobTimelineEvent.fromJson(Map<String, dynamic> json) {
+    return JobTimelineEvent(
+      status: JobStatus.fromString(json['status'] as String?),
+      date: DateTime.tryParse(json['date'] as String? ?? '')?.toLocal() ??
+          DateTime.now(),
+      note: (json['note'] as String? ?? '').trim(),
+      emailSubject: json['emailSubject'] as String?,
+      emailId: json['emailId'] as String?,
+    );
+  }
+}
+
+/// A single tracked job application and its update history.
+class JobApplication {
+  final String id;
+  final String company;
+  final String role;
+  final JobStatus status;
+  final DateTime appliedDate;
+  final DateTime lastUpdated;
+  final String latestNote;
+  final String personalNotes;
+  final String? sourceThreadId;
+  final String? lastEmailSubject;
+  final List<JobTimelineEvent> timeline;
+
+  const JobApplication({
+    required this.id,
+    required this.company,
+    required this.role,
+    required this.status,
+    required this.appliedDate,
+    required this.lastUpdated,
+    required this.latestNote,
+    this.personalNotes = '',
+    this.sourceThreadId,
+    this.lastEmailSubject,
+    this.timeline = const [],
+  });
+
+  JobApplication copyWith({
+    String? id,
+    String? company,
+    String? role,
+    JobStatus? status,
+    DateTime? appliedDate,
+    DateTime? lastUpdated,
+    String? latestNote,
+    String? personalNotes,
+    String? sourceThreadId,
+    String? lastEmailSubject,
+    List<JobTimelineEvent>? timeline,
+  }) {
+    return JobApplication(
+      id: id ?? this.id,
+      company: company ?? this.company,
+      role: role ?? this.role,
+      status: status ?? this.status,
+      appliedDate: appliedDate ?? this.appliedDate,
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+      latestNote: latestNote ?? this.latestNote,
+      personalNotes: personalNotes ?? this.personalNotes,
+      sourceThreadId: sourceThreadId ?? this.sourceThreadId,
+      lastEmailSubject: lastEmailSubject ?? this.lastEmailSubject,
+      timeline: timeline ?? this.timeline,
+    );
+  }
+
+  /// Merges two versions of the same job (e.g., local vs Google Drive)
+  /// keeping the newest status/notes while preserving unique timeline events.
+  JobApplication mergeWith(JobApplication other) {
+    final newer = other.lastUpdated.isAfter(lastUpdated) ? other : this;
+    final older = identical(newer, this) ? other : this;
+
+    final mergedEvents = <String, JobTimelineEvent>{};
+    for (final event in [...older.timeline, ...newer.timeline]) {
+      final key = event.emailId ??
+          '${event.status.name}|${event.date.toUtc().millisecondsSinceEpoch}|${event.note}';
+      mergedEvents[key] = event;
+    }
+
+    final sortedTimeline = mergedEvents.values.toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+
+    return newer.copyWith(
+      appliedDate: appliedDate.isBefore(other.appliedDate)
+          ? appliedDate
+          : other.appliedDate,
+      personalNotes: newer.personalNotes.isNotEmpty
+          ? newer.personalNotes
+          : older.personalNotes,
+      sourceThreadId: newer.sourceThreadId ?? older.sourceThreadId,
+      timeline: sortedTimeline,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'company': company,
+        'role': role,
+        'status': status.name,
+        'appliedDate': appliedDate.toUtc().toIso8601String(),
+        'lastUpdated': lastUpdated.toUtc().toIso8601String(),
+        'latestNote': latestNote,
+        'personalNotes': personalNotes,
+        if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
+        if (lastEmailSubject != null) 'lastEmailSubject': lastEmailSubject,
+        'timeline': timeline.map((e) => e.toJson()).toList(),
+      };
+
+  factory JobApplication.fromJson(Map<String, dynamic> json) {
+    final rawTimeline = json['timeline'] as List<dynamic>? ?? const [];
+    return JobApplication(
+      id: json['id'] as String? ?? '',
+      company: json['company'] as String? ?? 'Unknown Company',
+      role: json['role'] as String? ?? 'Unknown Role',
+      status: JobStatus.fromString(json['status'] as String?),
+      appliedDate:
+          DateTime.tryParse(json['appliedDate'] as String? ?? '')?.toLocal() ??
+              DateTime.now(),
+      lastUpdated:
+          DateTime.tryParse(json['lastUpdated'] as String? ?? '')?.toLocal() ??
+              DateTime.now(),
+      latestNote: json['latestNote'] as String? ?? '',
+      personalNotes: json['personalNotes'] as String? ?? '',
+      sourceThreadId: json['sourceThreadId'] as String?,
+      lastEmailSubject: json['lastEmailSubject'] as String?,
+      timeline: rawTimeline
+          .whereType<Map<String, dynamic>>()
+          .map(JobTimelineEvent.fromJson)
+          .toList(),
+    );
+  }
+}

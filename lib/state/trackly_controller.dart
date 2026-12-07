@@ -1,0 +1,483 @@
+import 'package:flutter/foundation.dart';
+
+import '../models/ai_provider.dart';
+import '../models/app_data.dart';
+import '../models/job_application.dart';
+import '../services/ai_classifier_service.dart';
+import '../services/auth_service.dart';
+import '../services/drive_sync_service.dart';
+import '../services/job_scanner_service.dart';
+import '../services/settings_service.dart';
+
+enum ScanTriggerResult {
+  completed,
+  needsStartDate,
+  needsSignIn,
+  failed,
+}
+
+/// Central app state controller coordinating UI, local storage,
+/// Google Auth, Google Drive sync, and the Gmail + AI scanner.
+class TracklyController extends ChangeNotifier {
+  final SettingsService _settings;
+  final AuthService _auth;
+  final DriveSyncService _drive;
+  final JobScannerService _scanner;
+
+  TracklyController({
+    SettingsService? settings,
+    AuthService? auth,
+    DriveSyncService? drive,
+    JobScannerService? scanner,
+  }) : this._internal(settings ?? SettingsService(), auth, drive, scanner);
+
+  TracklyController._internal(
+    this._settings,
+    AuthService? auth,
+    DriveSyncService? drive,
+    JobScannerService? scanner,
+  )   : _auth = auth ?? AuthService(settings: _settings),
+        _drive = drive ?? DriveSyncService(),
+        _scanner = scanner ?? JobScannerService();
+
+  TracklyCloudData data = TracklyCloudData.empty();
+  GoogleUserProfile? user;
+  AiProviderType selectedProvider = AiProviderType.gemini;
+  final Map<AiProviderType, String> apiKeys = {};
+  String googleClientId = '';
+  String googleClientSecret = '';
+  String copilotEndpoint = '';
+
+  bool isInitialized = false;
+  bool isSigningIn = false;
+  bool isSyncing = false;
+  bool isScanning = false;
+  ScanProgress? scanProgress;
+  DateTime? lastSyncedAt;
+  String? statusMessage;
+  String? errorMessage;
+
+  Future<void> initialize() async {
+    data = await _settings.loadCloudData();
+    selectedProvider = await _settings.loadSelectedAiProvider();
+    for (final provider in AiProviderType.values) {
+      apiKeys[provider] = await _settings.loadApiKey(provider);
+    }
+    googleClientId = await _settings.loadGoogleClientId();
+    googleClientSecret = await _settings.loadGoogleClientSecret();
+    copilotEndpoint = await _settings.loadCopilotEndpoint();
+    user = await _auth.restoreSignedInUser();
+
+    isInitialized = true;
+    notifyListeners();
+
+    if (user != null) {
+      await syncWithDrive(silent: true);
+    }
+  }
+
+  String get activeApiKey => apiKeys[selectedProvider] ?? '';
+
+  void clearMessages() {
+    statusMessage = null;
+    errorMessage = null;
+    notifyListeners();
+  }
+
+  Future<void> saveGoogleCredentials({
+    required String clientId,
+    required String clientSecret,
+  }) async {
+    googleClientId = clientId.trim();
+    googleClientSecret = clientSecret.trim();
+    await _settings.saveGoogleClientId(googleClientId);
+    await _settings.saveGoogleClientSecret(googleClientSecret);
+    notifyListeners();
+  }
+
+  Future<void> setAiProvider(AiProviderType provider) async {
+    selectedProvider = provider;
+    await _settings.saveSelectedAiProvider(provider);
+    notifyListeners();
+  }
+
+  Future<void> saveApiKey(AiProviderType provider, String key) async {
+    apiKeys[provider] = key.trim();
+    await _settings.saveApiKey(provider, key.trim());
+    notifyListeners();
+  }
+
+  Future<void> saveCopilotEndpoint(String endpoint) async {
+    copilotEndpoint = endpoint.trim();
+    await _settings.saveCopilotEndpoint(copilotEndpoint);
+    notifyListeners();
+  }
+
+  Future<void> signInWithGoogle() async {
+    isSigningIn = true;
+    errorMessage = null;
+    statusMessage = 'Opening browser for Google Sign-In...';
+    notifyListeners();
+
+    try {
+      user = await _auth.signIn(
+        clientId: googleClientId,
+        clientSecret: googleClientSecret,
+      );
+      statusMessage = 'Signed in as ${user!.email}. Syncing Google Drive...';
+      notifyListeners();
+      await syncWithDrive(silent: false);
+    } catch (e) {
+      errorMessage = e.toString().replaceFirst('Exception: ', '');
+      statusMessage = null;
+    } finally {
+      isSigningIn = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOut() async {
+    await _auth.signOut();
+    user = null;
+    lastSyncedAt = null;
+    statusMessage = 'Signed out of Google.';
+    errorMessage = null;
+    notifyListeners();
+  }
+
+  Future<void> syncWithDrive({bool silent = false}) async {
+    if (user == null) return;
+    isSyncing = true;
+    if (!silent) {
+      errorMessage = null;
+    }
+    notifyListeners();
+
+    try {
+      final token = await _auth.getValidAccessToken();
+      if (token == null) {
+        if (!silent) {
+          errorMessage = 'Google session expired. Please sign in again in Settings.';
+        }
+        return;
+      }
+
+      final cachedFileId = await _settings.loadDriveFileId();
+      final result = await _drive.sync(
+        accessToken: token,
+        localData: data,
+        cachedFileId: cachedFileId,
+      );
+      data = result.merged;
+      await _settings.saveCloudData(data);
+      await _settings.saveDriveFileId(result.fileId);
+      lastSyncedAt = DateTime.now();
+      if (!silent) {
+        statusMessage = 'Synced ${data.jobs.length} jobs with Google Drive.';
+      }
+    } catch (e) {
+      if (!silent) {
+        errorMessage = 'Drive sync failed: ${e.toString().replaceFirst('Exception: ', '')}';
+      }
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setScanStartDate(DateTime date) async {
+    final normalized = DateTime(date.year, date.month, date.day);
+    data = data.copyWith(
+      scanStartDate: normalized,
+      updatedAt: DateTime.now(),
+    );
+    await _settings.saveCloudData(data);
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> resetScanMemory() async {
+    data = data.copyWith(
+      clearLastScanDate: true,
+      fingerprints: {},
+      updatedAt: DateTime.now(),
+    );
+    await _settings.saveCloudData(data);
+    statusMessage = 'Scan memory & fingerprints cleared.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  /// Runs the rolling-window email scan + AI classification + Drive sync.
+  Future<ScanTriggerResult> scanEmails({DateTime? firstTimeStartDate}) async {
+    if (user == null) {
+      errorMessage = 'Please sign in with Google in Settings before scanning Gmail.';
+      notifyListeners();
+      return ScanTriggerResult.needsSignIn;
+    }
+
+    if (firstTimeStartDate != null) {
+      await setScanStartDate(firstTimeStartDate);
+    } else if (data.scanStartDate == null) {
+      return ScanTriggerResult.needsStartDate;
+    }
+
+    isScanning = true;
+    errorMessage = null;
+    statusMessage = null;
+    scanProgress = const ScanProgress(message: 'Syncing Drive memory first...');
+    notifyListeners();
+
+    try {
+      final token = await _auth.getValidAccessToken();
+      if (token == null) {
+        errorMessage = 'Google session expired. Please sign in again.';
+        return ScanTriggerResult.needsSignIn;
+      }
+
+      // Always pull Drive fingerprints first so emails scanned on another
+      // device (Windows or Android) are skipped automatically.
+      final cachedFileId = await _settings.loadDriveFileId();
+      try {
+        final remote = await _drive.downloadData(
+          accessToken: token,
+          cachedFileId: cachedFileId,
+        );
+        if (remote.data != null) {
+          data = data.mergeWith(remote.data!);
+        }
+        if (remote.fileId != null) {
+          await _settings.saveDriveFileId(remote.fileId);
+        }
+      } catch (_) {
+        // Proceed with local data if initial pull fails; we'll still try upload after.
+      }
+
+      final result = await _scanner.runScan(
+        accessToken: token,
+        currentData: data,
+        aiProvider: selectedProvider,
+        apiKey: activeApiKey,
+        onProgress: (progress) {
+          scanProgress = progress;
+          notifyListeners();
+        },
+      );
+
+      data = result.updatedData;
+      await _settings.saveCloudData(data);
+
+      final fileId = await _drive.uploadData(
+        accessToken: token,
+        data: data,
+        existingFileId: await _settings.loadDriveFileId(),
+      );
+      await _settings.saveDriveFileId(fileId);
+      lastSyncedAt = DateTime.now();
+
+      statusMessage =
+          'Scan complete: ${result.jobsAdded} added, ${result.jobsUpdated} updated '
+          '• Skipped ${result.skippedFingerprinted} fingerprinted emails.';
+      return ScanTriggerResult.completed;
+    } on AiConfigurationException catch (e) {
+      errorMessage = e.message;
+      return ScanTriggerResult.failed;
+    } catch (e) {
+      errorMessage = 'Scan error: ${e.toString().replaceFirst('Exception: ', '')}';
+      return ScanTriggerResult.failed;
+    } finally {
+      isScanning = false;
+      scanProgress = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> addManualJob({
+    required String company,
+    required String role,
+    required JobStatus status,
+    required DateTime appliedDate,
+    String note = '',
+  }) async {
+    final now = DateTime.now();
+    final cleanNote =
+        note.trim().isNotEmpty ? note.trim() : 'Added manually (${status.label})';
+    final job = JobApplication(
+      id: 'manual_${now.microsecondsSinceEpoch}',
+      company: company.trim(),
+      role: role.trim().isEmpty ? 'General Role' : role.trim(),
+      status: status,
+      appliedDate: appliedDate,
+      lastUpdated: now,
+      latestNote: cleanNote,
+      timeline: [
+        JobTimelineEvent(
+          status: status,
+          date: appliedDate,
+          note: cleanNote,
+        ),
+      ],
+    );
+
+    final updated = [job, ...data.jobs];
+    data = data.copyWith(jobs: updated, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = 'Added ${job.company} (${job.status.label}).';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> updateJobStatus({
+    required String jobId,
+    required JobStatus newStatus,
+    String? note,
+  }) async {
+    final now = DateTime.now();
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId) return job;
+      final eventNote = (note != null && note.trim().isNotEmpty)
+          ? note.trim()
+          : 'Updated status to ${newStatus.label}';
+      return job.copyWith(
+        status: newStatus,
+        lastUpdated: now,
+        latestNote: eventNote,
+        timeline: [
+          ...job.timeline,
+          JobTimelineEvent(status: newStatus, date: now, note: eventNote),
+        ],
+      );
+    }).toList();
+
+    updatedJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> updatePersonalNotes({
+    required String jobId,
+    required String personalNotes,
+  }) async {
+    final now = DateTime.now();
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId) return job;
+      return job.copyWith(
+        personalNotes: personalNotes.trim(),
+        lastUpdated: now,
+      );
+    }).toList();
+
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = 'Saved personal notes.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> deleteJob(String jobId) async {
+    final now = DateTime.now();
+    final updatedJobs = data.jobs.where((j) => j.id != jobId).toList();
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = 'Removed job from tracker.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  /// Populates sample jobs so the user can test the UI before connecting Google.
+  Future<void> loadSampleJobs() async {
+    final now = DateTime.now();
+    final samples = [
+      JobApplication(
+        id: 'sample_1',
+        company: 'Stripe',
+        role: 'Operations Specialist',
+        status: JobStatus.interview,
+        appliedDate: now.subtract(const Duration(days: 6)),
+        lastUpdated: now.subtract(const Duration(hours: 5)),
+        latestNote: 'Invited to 30-min recruiter call',
+        lastEmailSubject: 'Next steps for your Stripe application',
+        timeline: [
+          JobTimelineEvent(
+            status: JobStatus.applied,
+            date: now.subtract(const Duration(days: 6)),
+            note: 'Application confirmation received',
+          ),
+          JobTimelineEvent(
+            status: JobStatus.interview,
+            date: now.subtract(const Duration(hours: 5)),
+            note: 'Invited to 30-min recruiter call',
+          ),
+        ],
+      ),
+      JobApplication(
+        id: 'sample_2',
+        company: 'Shopify',
+        role: 'Support Analyst',
+        status: JobStatus.test,
+        appliedDate: now.subtract(const Duration(days: 4)),
+        lastUpdated: now.subtract(const Duration(days: 1)),
+        latestNote: 'Online assessment link received',
+        lastEmailSubject: 'Shopify Assessment Invitation',
+        timeline: [
+          JobTimelineEvent(
+            status: JobStatus.applied,
+            date: now.subtract(const Duration(days: 4)),
+            note: 'Thanks for applying to Shopify',
+          ),
+          JobTimelineEvent(
+            status: JobStatus.test,
+            date: now.subtract(const Duration(days: 1)),
+            note: 'Online assessment link received',
+          ),
+        ],
+      ),
+      JobApplication(
+        id: 'sample_3',
+        company: 'Atlassian',
+        role: 'Junior Product Coordinator',
+        status: JobStatus.applied,
+        appliedDate: now.subtract(const Duration(days: 2)),
+        lastUpdated: now.subtract(const Duration(days: 2)),
+        latestNote: 'Application received via Greenhouse',
+        lastEmailSubject: 'Thank you for applying to Atlassian',
+        timeline: [
+          JobTimelineEvent(
+            status: JobStatus.applied,
+            date: now.subtract(const Duration(days: 2)),
+            note: 'Application received via Greenhouse',
+          ),
+        ],
+      ),
+      JobApplication(
+        id: 'sample_4',
+        company: 'Notion',
+        role: 'Customer Experience Associate',
+        status: JobStatus.rejected,
+        appliedDate: now.subtract(const Duration(days: 10)),
+        lastUpdated: now.subtract(const Duration(days: 3)),
+        latestNote: 'Moving forward with other candidates',
+        lastEmailSubject: 'Update on your application with Notion',
+        timeline: [
+          JobTimelineEvent(
+            status: JobStatus.applied,
+            date: now.subtract(const Duration(days: 10)),
+            note: 'Application submitted',
+          ),
+          JobTimelineEvent(
+            status: JobStatus.rejected,
+            date: now.subtract(const Duration(days: 3)),
+            note: 'Moving forward with other candidates',
+          ),
+        ],
+      ),
+    ];
+
+    data = data.copyWith(jobs: samples, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = 'Loaded 4 sample jobs to preview Trackly.';
+    notifyListeners();
+  }
+}
