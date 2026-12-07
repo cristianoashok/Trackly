@@ -114,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         return Scaffold(
           appBar: AppBar(
-            titleSpacing: 16,
+            titleSpacing: 12,
             title: Row(
               children: [
                 Container(
@@ -129,10 +129,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     size: 20,
                   ),
                 ),
-                const SizedBox(width: 10),
-                const Text(
-                  'Trackly',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                const SizedBox(width: 8),
+                const Flexible(
+                  child: Text(
+                    'Trackly',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
@@ -154,8 +157,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       : const Icon(Icons.cloud_done_outlined),
                 ),
               Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: 4),
                 child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
                   onPressed: ctrl.isScanning ? null : _handleScanEmails,
                   icon: ctrl.isScanning
                       ? const SizedBox(
@@ -167,7 +173,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         )
                       : const Icon(Icons.mark_email_read_outlined, size: 18),
-                  label: Text(ctrl.isScanning ? 'Scanning...' : 'Scan Emails'),
+                  label: Text(
+                    ctrl.isScanning
+                        ? 'Scanning...'
+                        : (MediaQuery.sizeOf(context).width < 390
+                            ? 'Scan'
+                            : 'Scan Emails'),
+                  ),
                 ),
               ),
               IconButton(
@@ -175,7 +187,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onPressed: _openSettings,
                 icon: const Icon(Icons.settings_outlined),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
             ],
           ),
           body: !ctrl.isInitialized

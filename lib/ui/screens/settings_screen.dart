@@ -97,6 +97,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (ctrl.errorMessage != null)
+                    _buildFeedbackBanner(
+                      message: ctrl.errorMessage!,
+                      isError: true,
+                      onDismiss: ctrl.clearMessages,
+                    ),
+                  if (ctrl.statusMessage != null)
+                    _buildFeedbackBanner(
+                      message: ctrl.statusMessage!,
+                      isError: false,
+                      onDismiss: ctrl.clearMessages,
+                    ),
                   _buildGoogleAccountCard(ctrl),
                   const SizedBox(height: 16),
                   _buildAiProviderCard(ctrl, selectedProvider),
@@ -109,6 +121,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildFeedbackBanner({
+    required String message,
+    required bool isError,
+    required VoidCallback onDismiss,
+  }) {
+    final color = isError ? Colors.red.shade800 : Colors.green.shade800;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: (isError ? Colors.red : Colors.green).withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.check_circle_outline,
+            color: color,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(message, style: TextStyle(color: color))),
+          IconButton(
+            icon: Icon(Icons.close, size: 18, color: color),
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
     );
   }
 

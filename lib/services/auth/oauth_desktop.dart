@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class DesktopOAuthResult {
@@ -29,8 +30,68 @@ String _generateRandomToken(int length) {
   return _base64UrlNoPadding(bytes);
 }
 
+class _ResumeObserver with WidgetsBindingObserver {
+  final Completer<void> _completer = Completer<void>();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_completer.isCompleted) {
+      _completer.complete();
+    }
+  }
+
+  Future<void> waitUntilResumed({Duration timeout = const Duration(seconds: 6)}) {
+    final current = WidgetsBinding.instance.lifecycleState;
+    if (current == null || current == AppLifecycleState.resumed) {
+      return Future.value();
+    }
+    WidgetsBinding.instance.addObserver(this);
+    return _completer.future
+        .timeout(timeout, onTimeout: () {})
+        .whenComplete(() => WidgetsBinding.instance.removeObserver(this));
+  }
+}
+
+/// Posts to Google's token endpoint with brief foreground-wait + retry so
+/// Android devices (e.g. Samsung One UI) don't fail DNS lookup while returning
+/// from the browser tab to Trackly.
+Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
+  if (Platform.isAndroid) {
+    await _ResumeObserver().waitUntilResumed();
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+  }
+
+  const maxAttempts = 4;
+  for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await http.post(
+        Uri.https('oauth2.googleapis.com', '/token'),
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body,
+      );
+    } on SocketException catch (e) {
+      if (attempt == maxAttempts) {
+        throw Exception(
+          'Could not reach Google to finish sign-in (${e.message}). '
+          'Please check Wi-Fi / mobile data and try again.',
+        );
+      }
+      await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+    } on http.ClientException catch (e) {
+      if (attempt == maxAttempts) {
+        throw Exception(
+          'Network connection interrupted during sign-in (${e.message}). '
+          'Please try again.',
+        );
+      }
+      await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+    }
+  }
+  throw Exception('Failed to contact Google OAuth token endpoint.');
+}
+
 /// Performs Google OAuth 2.0 + PKCE using a temporary localhost HTTP callback
-/// server on Windows so the user signs in cleanly in their browser.
+/// server on Windows and Android so the user signs in cleanly in their browser.
 Future<DesktopOAuthResult> signInWithGoogleDesktop({
   required String clientId,
   String? clientSecret,
@@ -57,10 +118,10 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
   });
 
   try {
-    final launched = await launchUrl(
-      authUri,
-      mode: LaunchMode.externalApplication,
-    );
+    final launchMode = Platform.isAndroid
+        ? LaunchMode.inAppBrowserView
+        : LaunchMode.externalApplication;
+    final launched = await launchUrl(authUri, mode: launchMode);
     if (!launched) {
       throw Exception('Could not open browser for Google Sign-In.');
     }
@@ -115,6 +176,12 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       onTimeout: () => throw TimeoutException('Google Sign-In timed out.'),
     );
 
+    if (Platform.isAndroid) {
+      try {
+        await closeInAppWebView();
+      } catch (_) {}
+    }
+
     final tokenBody = <String, String>{
       'code': code,
       'client_id': clientId,
@@ -126,11 +193,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       tokenBody['client_secret'] = clientSecret;
     }
 
-    final tokenResponse = await http.post(
-      Uri.https('oauth2.googleapis.com', '/token'),
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: tokenBody,
-    );
+    final tokenResponse = await _postTokenWithRetry(tokenBody);
 
     final decoded = jsonDecode(tokenResponse.body) as Map<String, dynamic>;
     if (tokenResponse.statusCode != 200) {
@@ -152,7 +215,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
   }
 }
 
-/// Refreshes an expired desktop access token using the stored refresh token.
+/// Refreshes an expired desktop/mobile access token using the stored refresh token.
 Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   required String clientId,
   String? clientSecret,
@@ -167,11 +230,7 @@ Future<DesktopOAuthResult> refreshGoogleDesktopToken({
     body['client_secret'] = clientSecret;
   }
 
-  final response = await http.post(
-    Uri.https('oauth2.googleapis.com', '/token'),
-    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-    body: body,
-  );
+  final response = await _postTokenWithRetry(body);
   final decoded = jsonDecode(response.body) as Map<String, dynamic>;
   if (response.statusCode != 200) {
     throw Exception(
