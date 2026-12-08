@@ -140,7 +140,7 @@ class JobScannerService {
       ));
     }
 
-    const fetchBatchSize = 6;
+    const fetchBatchSize = 8;
     try {
       for (var start = 0; start < unprintedIds.length; start += fetchBatchSize) {
         final end = (start + fetchBatchSize > unprintedIds.length)
@@ -164,6 +164,7 @@ class JobScannerService {
           messageIds: batchIds,
         );
 
+        final aiCandidates = <GmailMessageData>[];
         for (final email in emails) {
           final hash = EmailFingerprint.computeHash(
             messageId: email.id,
@@ -199,11 +200,11 @@ class JobScannerService {
             continue;
           }
 
-          if (analyzedWithAi > 0 && aiProvider == AiProviderType.gemini) {
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-          }
+          aiCandidates.add(email);
+        }
 
-          analyzedWithAi++;
+        if (aiCandidates.isNotEmpty) {
+          analyzedWithAi += aiCandidates.length;
           onProgress?.call(ScanProgress(
             totalListed: messageIds.length,
             skippedFingerprinted: skippedFingerprinted,
@@ -211,25 +212,37 @@ class JobScannerService {
             analyzedWithAi: analyzedWithAi,
             jobsAdded: jobsAdded,
             jobsUpdated: jobsUpdated,
-            message: 'Reading "${_truncate(email.subject, 36)}"...',
+            message:
+                'Analyzing ${aiCandidates.length} candidate email(s) with ${aiProvider.displayName}...',
           ));
 
-          final result = await _aiClassifier.classifyEmail(
-            email: email,
+          final classifications = await _aiClassifier.classifyEmailBatch(
+            emails: aiCandidates,
             provider: aiProvider,
             apiKey: apiKey,
           );
 
-          if (!result.isJobEmail || result.company.trim().isEmpty) {
-            workingFingerprints[email.id] = EmailFingerprint(
+          for (final email in aiCandidates) {
+            final hash = EmailFingerprint.computeHash(
               messageId: email.id,
-              contentHash: hash,
-              scannedAt: now,
-              outcome: FingerprintOutcome.ignored,
+              subject: email.subject,
+              internalDateMs: email.internalDateMs,
             );
-            newlyFingerprinted++;
-            ignoredNonJob++;
-          } else {
+            final result = classifications[email.id];
+            if (result == null ||
+                !result.isJobEmail ||
+                result.company.trim().isEmpty) {
+              workingFingerprints[email.id] = EmailFingerprint(
+                messageId: email.id,
+                contentHash: hash,
+                scannedAt: now,
+                outcome: FingerprintOutcome.ignored,
+              );
+              newlyFingerprinted++;
+              ignoredNonJob++;
+              continue;
+            }
+
             final matchIndex = _findMatchingJobIndex(
               jobs: workingJobs,
               threadId: email.threadId,
@@ -289,17 +302,18 @@ class JobScannerService {
             );
             newlyFingerprinted++;
           }
+        }
 
-          if (onCheckpoint != null && newlyFingerprinted % 5 == 0) {
-            await onCheckpoint(
-              currentData.copyWith(
-                updatedAt: DateTime.now(),
-                jobs: List<JobApplication>.from(workingJobs),
-                fingerprints:
-                    Map<String, EmailFingerprint>.from(workingFingerprints),
-              ),
-            );
-          }
+        if (onCheckpoint != null && newlyFingerprinted > 0) {
+          workingJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+          await onCheckpoint(
+            currentData.copyWith(
+              updatedAt: DateTime.now(),
+              jobs: List<JobApplication>.from(workingJobs),
+              fingerprints:
+                  Map<String, EmailFingerprint>.from(workingFingerprints),
+            ),
+          );
         }
       }
     } catch (e) {
@@ -445,10 +459,5 @@ class JobScannerService {
     return input
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9]'), '');
-  }
-
-  static String _truncate(String value, int maxLen) {
-    if (value.length <= maxLen) return value;
-    return '${value.substring(0, maxLen - 1)}…';
   }
 }

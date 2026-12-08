@@ -311,6 +311,7 @@ class TracklyController extends ChangeNotifier {
     } catch (e) {
       AppLogger.instance.error(LogCategory.gmail, 'scanEmails failed: $e');
       errorMessage = 'Scan error: ${e.toString().replaceFirst('Exception: ', '')}';
+      await syncWithDrive(silent: true);
       return ScanTriggerResult.failed;
     } finally {
       isScanning = false;

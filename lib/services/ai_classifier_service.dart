@@ -79,8 +79,44 @@ class AiClassifierService {
     }
   }
 
-  Future<AiEmailClassification> _classifyWithGemini({
-    required GmailMessageData email,
+  /// Classifies a batch of up to ~8 candidate emails in a single Gemini call
+  /// to stay well below free-tier RPM limits and dramatically speed up scans.
+  Future<Map<String, AiEmailClassification>> classifyEmailBatch({
+    required List<GmailMessageData> emails,
+    required AiProviderType provider,
+    required String apiKey,
+  }) async {
+    if (emails.isEmpty) return {};
+    if (emails.length == 1) {
+      final single = await classifyEmail(
+        email: emails.first,
+        provider: provider,
+        apiKey: apiKey,
+      );
+      return {emails.first.id: single};
+    }
+
+    switch (provider) {
+      case AiProviderType.gemini:
+        if (apiKey.trim().isEmpty) {
+          throw const AiConfigurationException(
+            'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
+          );
+        }
+        return _classifyBatchWithGemini(emails: emails, apiKey: apiKey.trim());
+      case AiProviderType.rulesOnly:
+        return {for (final e in emails) e.id: classifyWithRules(e)};
+      case AiProviderType.chatgpt:
+      case AiProviderType.claude:
+      case AiProviderType.copilot:
+        throw AiConfigurationException(
+          '${provider.displayName} connector is listed and ready for a future update. For now, please select Google Gemini (free tier) or Basic Mode in Settings.',
+        );
+    }
+  }
+
+  Future<Map<String, AiEmailClassification>> _classifyBatchWithGemini({
+    required List<GmailMessageData> emails,
     required String apiKey,
   }) async {
     final uri = Uri.https(
@@ -88,39 +124,96 @@ class AiClassifierService {
       '/v1beta/models/gemini-3.5-flash-lite:generateContent',
     );
 
+    final itemsBuffer = StringBuffer();
+    for (final email in emails) {
+      final snippet = email.bodyText.length > 900
+          ? email.bodyText.substring(0, 900)
+          : email.bodyText;
+      itemsBuffer.writeln('---');
+      itemsBuffer.writeln('id: ${email.id}');
+      itemsBuffer.writeln('From: ${email.from}');
+      itemsBuffer.writeln('Subject: ${email.subject}');
+      itemsBuffer.writeln('Date: ${email.receivedAt.toIso8601String()}');
+      itemsBuffer.writeln('Body: $snippet');
+    }
+
     final prompt = '''
 You are a precise job-application email parser.
-Analyze the email below and return ONLY valid JSON with these exact keys:
-{
-  "isJobEmail": boolean,
-  "company": string,
-  "role": string,
-  "status": "applied" | "test" | "interview" | "offer" | "rejected",
-  "summary": string,
-  "confidence": number
-}
+Analyze each email below and return ONLY a valid JSON array with one object per email, using these exact keys:
+[
+  {
+    "id": string,
+    "isJobEmail": boolean,
+    "company": string,
+    "role": string,
+    "status": "applied" | "test" | "interview" | "offer" | "rejected",
+    "summary": string,
+    "confidence": number
+  }
+]
 
 Rules:
-- Set "isJobEmail" to true ONLY if this email is a confirmation of a job application you submitted OR an update/reply from a company/recruiter about a job application you applied to.
-- Set "isJobEmail" to false for job alert digests, newsletters, LinkedIn promotional emails, recruiter cold outreach for jobs you did not apply to, or unrelated emails.
-- "status" definitions:
-  - "applied": confirmation that your application was received/submitted.
-  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
-  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
-  - "offer": formal or verbal job offer.
-  - "rejected": application declined, not moving forward, or position filled.
-- "company": clean company name (e.g. "Stripe", not "Stripe Recruiting Team").
+- Set "isJobEmail" to true ONLY if the email confirms a job application you submitted OR is an update/reply from a company/recruiter about a job you applied to.
+- Set "isJobEmail" to false for job alert digests, newsletters, promotional emails, or recruiter cold outreach for jobs you did not apply to.
+- "status": "applied" | "test" | "interview" | "offer" | "rejected".
+- "company": clean company name (e.g. "Stripe").
 - "role": job title if mentioned, otherwise "General Role".
-- "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
-- "confidence": 0.0 to 1.0.
+- "summary": max 12 words describing what happened.
 
-Email details:
-From: ${email.from}
-Subject: ${email.subject}
-Date: ${email.receivedAt.toIso8601String()}
-Body: ${email.bodyText}
+Emails:
+$itemsBuffer
 ''';
 
+    final response = await _postGeminiWithRetry(
+      uri: uri,
+      apiKey: apiKey,
+      prompt: prompt,
+    );
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
+    if (candidates.isEmpty) {
+      return {for (final e in emails) e.id: classifyWithRules(e)};
+    }
+
+    final content = (candidates.first as Map<String, dynamic>)['content']
+        as Map<String, dynamic>?;
+    final parts = content?['parts'] as List<dynamic>? ?? const [];
+    final rawText = parts.isNotEmpty
+        ? ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
+        : '';
+
+    final cleaned = rawText
+        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'```$', multiLine: true), '')
+        .trim();
+
+    final parsed = jsonDecode(cleaned);
+    if (parsed is! List) {
+      throw const FormatException('Expected JSON array from batch Gemini response.');
+    }
+
+    final results = <String, AiEmailClassification>{};
+    for (final item in parsed) {
+      if (item is Map<String, dynamic>) {
+        final id = (item['id'] as String? ?? '').trim();
+        if (id.isNotEmpty) {
+          results[id] = AiEmailClassification.fromJson(item);
+        }
+      }
+    }
+    for (final email in emails) {
+      results.putIfAbsent(email.id, () => classifyWithRules(email));
+    }
+    return results;
+  }
+
+  Future<http.Response> _postGeminiWithRetry({
+    required Uri uri,
+    required String apiKey,
+    required String prompt,
+  }) async {
     final requestBody = jsonEncode({
       'contents': [
         {
@@ -148,7 +241,7 @@ Body: ${email.bodyText}
               },
               body: requestBody,
             )
-            .timeout(const Duration(seconds: 25));
+            .timeout(const Duration(seconds: 30));
       } on SocketException catch (e) {
         if (attempt == maxAttempts) rethrow;
         AppLogger.instance.warn(
@@ -198,6 +291,57 @@ Body: ${email.bodyText}
         'Gemini API error (${response.statusCode}): ${response.body}',
       );
     }
+
+    return response;
+  }
+
+  Future<AiEmailClassification> _classifyWithGemini({
+    required GmailMessageData email,
+    required String apiKey,
+  }) async {
+    final uri = Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    );
+
+    final prompt = '''
+You are a precise job-application email parser.
+Analyze the email below and return ONLY valid JSON with these exact keys:
+{
+  "isJobEmail": boolean,
+  "company": string,
+  "role": string,
+  "status": "applied" | "test" | "interview" | "offer" | "rejected",
+  "summary": string,
+  "confidence": number
+}
+
+Rules:
+- Set "isJobEmail" to true ONLY if this email is a confirmation of a job application you submitted OR an update/reply from a company/recruiter about a job application you applied to.
+- Set "isJobEmail" to false for job alert digests, newsletters, LinkedIn promotional emails, recruiter cold outreach for jobs you did not apply to, or unrelated emails.
+- "status" definitions:
+  - "applied": confirmation that your application was received/submitted.
+  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
+  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
+  - "offer": formal or verbal job offer.
+  - "rejected": application declined, not moving forward, or position filled.
+- "company": clean company name (e.g. "Stripe", not "Stripe Recruiting Team").
+- "role": job title if mentioned, otherwise "General Role".
+- "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
+- "confidence": 0.0 to 1.0.
+
+Email details:
+From: ${email.from}
+Subject: ${email.subject}
+Date: ${email.receivedAt.toIso8601String()}
+Body: ${email.bodyText}
+''';
+
+    final response = await _postGeminiWithRetry(
+      uri: uri,
+      apiKey: apiKey,
+      prompt: prompt,
+    );
 
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     final candidates = decoded['candidates'] as List<dynamic>? ?? const [];

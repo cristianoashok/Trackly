@@ -266,5 +266,81 @@ void main() {
       expect(merged.lastScanDate, DateTime(2026, 12, 8));
       expect(merged.fingerprints.keys, containsAll(['m1', 'm2']));
     });
+
+    test('batch Gemini classification parses multiple emails in one API call', () async {
+      var apiCalls = 0;
+      final mockClient = MockClient((request) async {
+        apiCalls++;
+        expect(request.headers['x-goog-api-key'], 'fake_key');
+        return http.Response(
+          jsonEncode({
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode([
+                        {
+                          'id': 'e1',
+                          'isJobEmail': true,
+                          'company': 'ROCKWOOL Group',
+                          'role': 'Associate Product Mgmt. Intern',
+                          'status': 'applied',
+                          'summary': 'Application received',
+                          'confidence': 0.95,
+                        },
+                        {
+                          'id': 'e2',
+                          'isJobEmail': false,
+                          'company': '',
+                          'role': '',
+                          'status': 'applied',
+                          'summary': 'Newsletter',
+                          'confidence': 0.9,
+                        },
+                      ]),
+                    }
+                  ],
+                },
+              }
+            ],
+          }),
+          200,
+        );
+      });
+
+      final classifier = AiClassifierService(client: mockClient);
+      final results = await classifier.classifyEmailBatch(
+        emails: [
+          GmailMessageData(
+            id: 'e1',
+            threadId: 't1',
+            subject: 'Thank you for applying to ROCKWOOL',
+            from: 'careers@rockwool.com',
+            snippet: 'Application received',
+            bodyText: 'Thank you for applying for Associate Product Mgmt. Intern.',
+            receivedAt: DateTime(2026, 12, 8),
+            internalDateMs: '1',
+          ),
+          GmailMessageData(
+            id: 'e2',
+            threadId: 't2',
+            subject: 'Weekly newsletter',
+            from: 'news@example.com',
+            snippet: 'Top stories',
+            bodyText: 'Weekly tech stories.',
+            receivedAt: DateTime(2026, 12, 8),
+            internalDateMs: '2',
+          ),
+        ],
+        provider: AiProviderType.gemini,
+        apiKey: 'fake_key',
+      );
+
+      expect(apiCalls, 1);
+      expect(results['e1']?.isJobEmail, isTrue);
+      expect(results['e1']?.company, 'ROCKWOOL Group');
+      expect(results['e2']?.isJobEmail, isFalse);
+    });
   });
 }
