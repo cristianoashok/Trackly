@@ -305,9 +305,11 @@ class TracklyController extends ChangeNotifier {
           '• Skipped ${result.skippedFingerprinted} fingerprinted emails.';
       return ScanTriggerResult.completed;
     } on AiConfigurationException catch (e) {
+      AppLogger.instance.warn(LogCategory.ai, e.message);
       errorMessage = e.message;
       return ScanTriggerResult.failed;
     } catch (e) {
+      AppLogger.instance.error(LogCategory.gmail, 'scanEmails failed: $e');
       errorMessage = 'Scan error: ${e.toString().replaceFirst('Exception: ', '')}';
       return ScanTriggerResult.failed;
     } finally {

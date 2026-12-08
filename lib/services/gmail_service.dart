@@ -107,7 +107,9 @@ class GmailService {
       '/gmail/v1/users/me/messages/$messageId',
       {'format': 'full'},
     );
-    final response = await _client.get(uri, headers: _headers(accessToken));
+    final response = await _client
+        .get(uri, headers: _headers(accessToken))
+        .timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
       throw Exception(
         'Failed to read email $messageId (${response.statusCode}): ${response.body}',
@@ -157,8 +159,20 @@ class GmailService {
     );
   }
 
-  /// Fast, zero-cost pre-filter so obvious non-job emails (e.g. bank alerts,
-  /// shipping notices) are fingerprinted as ignored without calling the AI API.
+  /// Fetches a small batch of Gmail messages concurrently to speed up initial scans.
+  Future<List<GmailMessageData>> fetchMessagesBatch({
+    required String accessToken,
+    required List<String> messageIds,
+  }) {
+    return Future.wait(
+      messageIds.map(
+        (id) => fetchMessage(accessToken: accessToken, messageId: id),
+      ),
+    );
+  }
+
+  /// Fast, zero-cost pre-filter so obvious non-job emails and job alert digests
+  /// are fingerprinted as ignored without calling the AI API.
   static bool looksPotentiallyJobRelated(
     GmailMessageData msg, {
     Set<String> trackedThreadIds = const {},
@@ -167,8 +181,28 @@ class GmailService {
       return true;
     }
 
+    final lowerSubject = msg.subject.toLowerCase();
+    final lowerFrom = msg.from.toLowerCase();
+
+    const digestSignals = [
+      'jobalerts-noreply@linkedin.com',
+      'jobs-listings@linkedin.com',
+      'jobs you might like',
+      'new jobs matching',
+      'job alert',
+      'recommended jobs',
+      'top job picks',
+      'jobs matching your',
+      'similar jobs to',
+    ];
+    for (final signal in digestSignals) {
+      if (lowerFrom.contains(signal) || lowerSubject.contains(signal)) {
+        return false;
+      }
+    }
+
     final haystack =
-        '${msg.subject} ${msg.from} ${msg.snippet} ${msg.bodyText}'.toLowerCase();
+        '$lowerSubject $lowerFrom ${msg.snippet} ${msg.bodyText}'.toLowerCase();
 
     const keywords = [
       'application',

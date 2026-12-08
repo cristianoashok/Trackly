@@ -103,6 +103,8 @@ void main() {
 
         if (url.contains('generativelanguage.googleapis.com')) {
           expect(url, contains('gemini-3.5-flash-lite:generateContent'));
+          expect(url, isNot(contains('key=')));
+          expect(request.headers['x-goog-api-key'], 'fake_gemini_key');
           geminiCalls++;
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final prompt = (((body['contents'] as List).first as Map)['parts']
@@ -216,6 +218,18 @@ void main() {
       final rejectResult = AiClassifierService.classifyWithRules(rejectEmail);
       expect(rejectResult.isJobEmail, isTrue);
       expect(rejectResult.status, JobStatus.rejected);
+
+      final alertDigest = GmailMessageData(
+        id: 'm3',
+        threadId: 't3',
+        subject: '12 new jobs matching Software Engineer',
+        from: 'LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>',
+        snippet: 'Apply now to these jobs you might like',
+        bodyText: 'Recommended jobs for you today.',
+        receivedAt: DateTime(2026, 12, 7),
+        internalDateMs: '3',
+      );
+      expect(GmailService.looksPotentiallyJobRelated(alertDigest), isFalse);
     });
 
     test('cloud merge combines jobs and fingerprints without overwriting', () {

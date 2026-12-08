@@ -487,16 +487,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 96),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               Icons.mark_email_unread_outlined,
-              size: 64,
+              size: 48,
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Text(
               'Welcome to Trackly',
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(

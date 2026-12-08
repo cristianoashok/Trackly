@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import '../models/ai_provider.dart';
@@ -84,7 +86,6 @@ class AiClassifierService {
     final uri = Uri.https(
       'generativelanguage.googleapis.com',
       '/v1beta/models/gemini-3.5-flash-lite:generateContent',
-      {'key': apiKey},
     );
 
     final prompt = '''
@@ -135,13 +136,45 @@ Body: ${email.bodyText}
     });
 
     late http.Response response;
-    const maxAttempts = 3;
+    const maxAttempts = 4;
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-      response = await _client.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: requestBody,
-      );
+      try {
+        response = await _client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: requestBody,
+            )
+            .timeout(const Duration(seconds: 25));
+      } on SocketException catch (e) {
+        if (attempt == maxAttempts) rethrow;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          'Gemini socket error (${e.message}); retrying in ${attempt}s...',
+        );
+        await Future<void>.delayed(Duration(seconds: attempt));
+        continue;
+      } on http.ClientException catch (e) {
+        if (attempt == maxAttempts) rethrow;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          'Gemini connection interrupted (${e.message}); retrying in ${attempt}s...',
+        );
+        await Future<void>.delayed(Duration(seconds: attempt));
+        continue;
+      } on TimeoutException {
+        if (attempt == maxAttempts) rethrow;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          'Gemini request timed out; retrying in ${attempt}s...',
+        );
+        await Future<void>.delayed(Duration(seconds: attempt));
+        continue;
+      }
+
       if (response.statusCode == 200) break;
       if ((response.statusCode == 429 || response.statusCode == 503) &&
           attempt < maxAttempts) {
