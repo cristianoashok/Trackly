@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../config/app_oauth_config.dart';
 import '../models/ai_provider.dart';
 import '../models/app_data.dart';
 import '../models/job_application.dart';
@@ -90,6 +91,18 @@ class TracklyController extends ChangeNotifier {
 
   String get activeApiKey => apiKeys[selectedProvider] ?? '';
 
+  bool get hasBundledGoogleOAuth => AppOAuthConfig.hasBundledCredentials;
+
+  String get effectiveGoogleClientId => AppOAuthConfig.hasBundledCredentials
+      ? AppOAuthConfig.defaultGoogleClientId.trim()
+      : googleClientId.trim();
+
+  String get effectiveGoogleClientSecret => AppOAuthConfig.hasBundledCredentials
+      ? AppOAuthConfig.defaultGoogleClientSecret.trim()
+      : googleClientSecret.trim();
+
+  bool get hasAppOAuthConfigured => effectiveGoogleClientId.isNotEmpty;
+
   void clearMessages() {
     statusMessage = null;
     errorMessage = null;
@@ -129,85 +142,25 @@ class TracklyController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> clearApiKey(AiProviderType provider) async {
+    apiKeys[provider] = '';
+    await _settings.saveApiKey(provider, '');
+    notifyListeners();
+  }
+
   Future<void> saveCopilotEndpoint(String endpoint) async {
     copilotEndpoint = endpoint.trim();
     await _settings.saveCopilotEndpoint(copilotEndpoint);
     notifyListeners();
   }
 
-  /// Exports OAuth Client ID/Secret + AI provider/keys as a single portable
-  /// setup code (`TRACKLY_SETUP_V1:...`) for easy 1-tap transfer to another device.
-  String exportSetupCode() {
-    final nonEmptyKeys = <String, String>{};
-    apiKeys.forEach((provider, key) {
-      if (key.trim().isNotEmpty) {
-        nonEmptyKeys[provider.name] = key.trim();
-      }
-    });
-    final payload = {
-      'v': 1,
-      'clientId': googleClientId.trim(),
-      'clientSecret': googleClientSecret.trim(),
-      'aiProvider': selectedProvider.name,
-      'apiKeys': nonEmptyKeys,
-      'copilotEndpoint': copilotEndpoint.trim(),
-    };
-    final encoded = base64Url.encode(utf8.encode(jsonEncode(payload)));
-    return 'TRACKLY_SETUP_V1:$encoded';
-  }
-
-  /// Imports either a `TRACKLY_SETUP_V1:...` bundle or a raw Google OAuth JSON.
-  Future<({bool importedAiKeys})> importSetupCode(String rawInput) async {
+  /// Write-only fallback for unconfigured developer builds to load Google OAuth
+  /// credentials from a downloaded Google Cloud JSON without ever rendering them.
+  Future<void> importGoogleOAuthJson(String rawInput) async {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) {
-      throw const FormatException('Setup code is empty.');
+      throw const FormatException('OAuth JSON is empty.');
     }
-
-    if (trimmed.startsWith('TRACKLY_SETUP_V1:')) {
-      final b64 = trimmed.substring('TRACKLY_SETUP_V1:'.length).trim();
-      final jsonStr = utf8.decode(base64Url.decode(base64Url.normalize(b64)));
-      final map = jsonDecode(jsonStr) as Map<String, dynamic>;
-      final clientId = (map['clientId'] as String? ?? '').trim();
-      final clientSecret = (map['clientSecret'] as String? ?? '').trim();
-      if (clientId.isNotEmpty) {
-        await saveGoogleCredentials(
-          clientId: clientId,
-          clientSecret: clientSecret,
-        );
-      }
-
-      if (map['aiProvider'] is String) {
-        await setAiProvider(
-          AiProviderType.fromString(map['aiProvider'] as String),
-        );
-      }
-
-      var importedAi = false;
-      final rawKeys = map['apiKeys'];
-      if (rawKeys is Map<String, dynamic>) {
-        for (final entry in rawKeys.entries) {
-          final value = (entry.value as String? ?? '').trim();
-          if (value.isNotEmpty) {
-            final provider = AiProviderType.fromString(entry.key);
-            await saveApiKey(provider, value);
-            importedAi = true;
-          }
-        }
-      }
-
-      final endpoint = (map['copilotEndpoint'] as String? ?? '').trim();
-      if (endpoint.isNotEmpty) {
-        await saveCopilotEndpoint(endpoint);
-      }
-
-      AppLogger.instance.info(
-        LogCategory.app,
-        'Imported Trackly setup bundle (hasClientId=${clientId.isNotEmpty}, importedAiKeys=$importedAi).',
-      );
-      return (importedAiKeys: importedAi);
-    }
-
-    // Fallback: raw Google OAuth JSON (`installed` or `web`).
     final decoded = jsonDecode(trimmed) as Map<String, dynamic>;
     final section = (decoded['installed'] ?? decoded['web'] ?? decoded)
         as Map<String, dynamic>;
@@ -217,7 +170,10 @@ class TracklyController extends ChangeNotifier {
       throw const FormatException('Could not find "client_id" in JSON.');
     }
     await saveGoogleCredentials(clientId: id, clientSecret: secret);
-    return (importedAiKeys: false);
+    AppLogger.instance.info(
+      LogCategory.app,
+      'Loaded local Google OAuth config for developer build.',
+    );
   }
 
   Future<void> signInWithGoogle() async {
@@ -228,8 +184,8 @@ class TracklyController extends ChangeNotifier {
 
     try {
       user = await _auth.signIn(
-        clientId: googleClientId,
-        clientSecret: googleClientSecret,
+        clientId: effectiveGoogleClientId,
+        clientSecret: effectiveGoogleClientSecret,
       );
       statusMessage = 'Signed in as ${user!.email}. Syncing Google Drive...';
       notifyListeners();

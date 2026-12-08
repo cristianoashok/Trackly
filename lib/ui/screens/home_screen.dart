@@ -517,9 +517,26 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 if (ctrl.user == null)
                   FilledButton.icon(
-                    onPressed: _openSettings,
-                    icon: const Icon(Icons.login_rounded),
-                    label: const Text('Connect Google & Gemini'),
+                    onPressed: ctrl.isSigningIn
+                        ? null
+                        : (ctrl.hasAppOAuthConfigured
+                            ? ctrl.signInWithGoogle
+                            : _openSettings),
+                    icon: ctrl.isSigningIn
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.login_rounded),
+                    label: Text(
+                      ctrl.hasAppOAuthConfigured
+                          ? 'Sign in with Google'
+                          : 'Connect Google',
+                    ),
                   )
                 else
                   FilledButton.icon(

@@ -185,7 +185,7 @@ void main() {
     expect(find.textContaining('Drive test error'), findsNothing);
   });
 
-  testWidgets('SettingsScreen Import Google JSON dialog saves cleanly without assertion',
+  testWidgets('SettingsScreen Import Google JSON dialog saves and hides credentials',
       (WidgetTester tester) async {
     final controller = TracklyController(settings: _InMemorySettingsService())
       ..isInitialized = true;
@@ -195,24 +195,27 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Import Google JSON'));
+    await tester.tap(find.text('Load OAuth Config JSON'));
     await tester.pumpAndSettle();
 
     await tester.enterText(
       find.byType(TextField).last,
       '{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-testsecret123"}}',
     );
-    await tester.tap(find.text('Import & Save'));
+    await tester.tap(find.text('Import & Hide'));
     await tester.pumpAndSettle();
 
     expect(controller.googleClientId, '123.apps.googleusercontent.com');
     expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
+    expect(find.text('Sign in with Google'), findsOneWidget);
+    expect(find.textContaining('123.apps.googleusercontent.com'), findsNothing);
+    expect(find.textContaining('GOCSPX-testsecret123'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('SettingsScreen hides credentials when signed in and round-trips setup code',
+  testWidgets('SettingsScreen hides all OAuth credentials and keeps user AI key write-only',
       (WidgetTester tester) async {
-    final source = TracklyController(settings: _InMemorySettingsService())
+    final controller = TracklyController(settings: _InMemorySettingsService())
       ..isInitialized = true
       ..googleClientId = 'source.apps.googleusercontent.com'
       ..googleClientSecret = 'GOCSPX-sourceSecret123'
@@ -223,28 +226,32 @@ void main() {
         name: 'Test User',
       );
 
-    final setupCode = source.exportSetupCode();
-    expect(setupCode, startsWith('TRACKLY_SETUP_V1:'));
-
     await tester.pumpWidget(
       MaterialApp(
-        home: SettingsScreen(controller: source),
+        home: SettingsScreen(controller: controller),
       ),
     );
 
     expect(find.text('1. Google Connected'), findsOneWidget);
     expect(find.text('2. AI Reader Ready'), findsOneWidget);
-    expect(find.text('OAuth Credentials (Configured ✓)'), findsOneWidget);
-    expect(find.text('Google Gemini API Key Saved ✓ (tap to edit)'), findsOneWidget);
-    // Raw Save Client ID button is collapsed behind the Configured tile when signed in.
-    expect(find.text('Save Client ID'), findsNothing);
+    expect(find.text('Google Gemini API Key Saved ✓'), findsOneWidget);
 
-    final target = TracklyController(settings: _InMemorySettingsService())
-      ..isInitialized = true;
-    final res = await target.importSetupCode(setupCode);
-    expect(res.importedAiKeys, isTrue);
-    expect(target.googleClientId, 'source.apps.googleusercontent.com');
-    expect(target.googleClientSecret, 'GOCSPX-sourceSecret123');
-    expect(target.activeApiKey, 'AIza-source-gemini-key');
+    // No OAuth credentials, dropdowns, or previously saved AI key appear in UI.
+    expect(find.textContaining('OAuth Credentials'), findsNothing);
+    expect(find.textContaining('source.apps.googleusercontent.com'), findsNothing);
+    expect(find.textContaining('GOCSPX-sourceSecret123'), findsNothing);
+    expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
+
+    // Replace starts blank (never pre-fills the old secret).
+    await tester.tap(find.text('Replace'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save API Key'), findsOneWidget);
+    expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(controller.activeApiKey, isEmpty);
   });
 }

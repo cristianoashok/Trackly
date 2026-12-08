@@ -1,16 +1,15 @@
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
 import 'logs_screen.dart';
 
-/// Settings screen for Google Sign-In, Google Drive sync, AI API providers
-/// (Gemini active + ChatGPT, Claude, Copilot listed), and rolling scan memory.
+/// Settings screen for 1-click Google Sign-In, user-chosen AI models with
+/// write-only API key entry, rolling scan memory, and deep diagnostic logs.
 class SettingsScreen extends StatefulWidget {
   final TracklyController controller;
 
@@ -21,30 +20,21 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late TextEditingController _clientIdController;
-  late TextEditingController _clientSecretController;
   late TextEditingController _apiKeyController;
   late TextEditingController _copilotEndpointController;
   bool _obscureApiKey = true;
-  bool _obscureSecret = true;
+  bool _isReplacingApiKey = false;
 
   @override
   void initState() {
     super.initState();
-    _clientIdController =
-        TextEditingController(text: widget.controller.googleClientId);
-    _clientSecretController =
-        TextEditingController(text: widget.controller.googleClientSecret);
-    _apiKeyController =
-        TextEditingController(text: widget.controller.activeApiKey);
+    _apiKeyController = TextEditingController();
     _copilotEndpointController =
         TextEditingController(text: widget.controller.copilotEndpoint);
   }
 
   @override
   void dispose() {
-    _clientIdController.dispose();
-    _clientSecretController.dispose();
     _apiKeyController.dispose();
     _copilotEndpointController.dispose();
     super.dispose();
@@ -54,7 +44,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (provider == null) return;
     await widget.controller.setAiProvider(provider);
     setState(() {
-      _apiKeyController.text = widget.controller.apiKeys[provider] ?? '';
+      _apiKeyController.clear();
+      _isReplacingApiKey = false;
     });
   }
 
@@ -79,6 +70,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       }
+    }
+  }
+
+  Future<void> _showDeveloperOAuthImportDialog(TracklyController ctrl) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final rawJson = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ImportOAuthJsonDialog(),
+    );
+    if (rawJson == null || !mounted) return;
+    try {
+      await ctrl.importGoogleOAuthJson(rawJson);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Google Sign-In configured. Tap Sign in with Google.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Invalid OAuth JSON: $e')),
+      );
     }
   }
 
@@ -120,8 +134,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildAiProviderCard(ctrl, selectedProvider),
                   const SizedBox(height: 16),
-                  _buildDeviceTransferCard(ctrl),
-                  const SizedBox(height: 16),
                   _buildFingerprintMemoryCard(ctrl, dateFmt),
                   const SizedBox(height: 16),
                   _buildDeepLogsCard(ctrl),
@@ -133,52 +145,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       },
     );
-  }
-
-  String? _validateClientSecretHint(String raw) {
-    final val = raw.trim();
-    if (val.isEmpty) return null;
-    if (val.startsWith('AIza')) {
-      return 'That looks like a Gemini API key — paste GOCSPX-... here instead.';
-    }
-    if (val.endsWith('.apps.googleusercontent.com')) {
-      return 'That looks like the Client ID — paste the Client Secret (GOCSPX-...) here.';
-    }
-    return null;
-  }
-
-  Future<void> _showImportSetupDialog(TracklyController ctrl) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (_) => const _ImportSetupDialog(),
-    );
-
-    if (raw == null || !mounted) return;
-    try {
-      final res = await ctrl.importSetupCode(raw);
-      if (!mounted) return;
-      setState(() {
-        _clientIdController.text = ctrl.googleClientId;
-        _clientSecretController.text = ctrl.googleClientSecret;
-        _apiKeyController.text = ctrl.activeApiKey;
-        _copilotEndpointController.text = ctrl.copilotEndpoint;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            res.importedAiKeys
-                ? 'Imported Google + AI setup! Just tap Sign in with Google.'
-                : 'Imported Google Client ID & Secret.',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not import setup: $e')),
-      );
-    }
   }
 
   Widget _buildSetupChecklistCard(TracklyController ctrl) {
@@ -204,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               done: googleDone,
             ),
             _stepChip(
-              label: aiDone ? '2. AI Reader Ready' : '2. Add AI Key',
+              label: aiDone ? '2. AI Reader Ready' : '2. AI Model / Key',
               done: aiDone,
             ),
           ],
@@ -231,12 +197,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             color: color,
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 12.5,
-              color: color,
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12.5,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -277,99 +246,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildGoogleAccountCard(TracklyController ctrl) {
-    final hasCreds = ctrl.googleClientId.trim().isNotEmpty;
     final isSignedIn = ctrl.user != null;
-
-    final credentialsSection = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          controller: _clientIdController,
-          autocorrect: false,
-          enableSuggestions: false,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: 'Google OAuth Client ID (Desktop App)',
-            hintText: 'xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com',
-            border: const OutlineInputBorder(),
-            errorText: _clientIdController.text.trim().isNotEmpty &&
-                    !_clientIdController.text
-                        .trim()
-                        .endsWith('.apps.googleusercontent.com')
-                ? 'Client ID should end with .apps.googleusercontent.com'
-                : null,
-          ),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _clientSecretController,
-          autocorrect: false,
-          enableSuggestions: false,
-          onChanged: (_) => setState(() {}),
-          obscureText: _obscureSecret,
-          decoration: InputDecoration(
-            labelText: 'Google OAuth Client Secret (starts with GOCSPX-)',
-            border: const OutlineInputBorder(),
-            errorText: _validateClientSecretHint(_clientSecretController.text),
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscureSecret ? Icons.visibility : Icons.visibility_off,
-              ),
-              onPressed: () =>
-                  setState(() => _obscureSecret = !_obscureSecret),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => _showImportSetupDialog(ctrl),
-              icon: const Icon(Icons.file_upload_outlined),
-              label: const Text('Import Google JSON'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await ctrl.saveGoogleCredentials(
-                  clientId: _clientIdController.text,
-                  clientSecret: _clientSecretController.text,
-                );
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Google OAuth ID saved.')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Save Client ID'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        const ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: Text(
-            'How to get your free Google Client ID (5-min setup)',
-            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-          ),
-          children: [
-            Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text(
-                '1. Go to console.cloud.google.com and create a free project named "Trackly".\n'
-                '2. Open "APIs & Services" -> "Library" and enable "Gmail API" and "Google Drive API".\n'
-                '3. Open "OAuth consent screen" -> Choose "External" -> Add your own Gmail address under "Test Users" (no Google review needed!).\n'
-                '4. Open "Credentials" -> "Create Credentials" -> "OAuth client ID" -> Choose "Desktop app".\n'
-                '5. Import the downloaded JSON here (or paste Client ID & Secret). Use the exact same setup on Windows and Android!',
-                style: TextStyle(fontSize: 13, height: 1.45),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
+    final hasOAuth = ctrl.hasAppOAuthConfigured;
 
     return Card(
       child: Padding(
@@ -425,85 +303,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text(
-                  'OAuth Credentials (Configured ✓)',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-                children: [
-                  const SizedBox(height: 6),
-                  credentialsSection,
-                  const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: ctrl.isSigningIn
-                        ? null
-                        : () async {
-                            await ctrl.saveGoogleCredentials(
-                              clientId: _clientIdController.text,
-                              clientSecret: _clientSecretController.text,
-                            );
-                            await ctrl.signInWithGoogle();
-                          },
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Reconnect Google Account'),
-                  ),
-                  const SizedBox(height: 8),
-                ],
+            ] else if (hasOAuth) ...[
+              const Text(
+                'Sign in with Google in one click to scan your job emails (read-only) '
+                'and sync your tracker across Windows and Android via Google Drive.',
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: ctrl.isSigningIn ? null : ctrl.signInWithGoogle,
+                icon: ctrl.isSigningIn
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.login_rounded),
+                label: const Text('Sign in with Google'),
               ),
             ] else ...[
               const Text(
-                'Sign in with Google to scan Gmail (read-only) and sync your job list '
-                'across Windows and Android using Google Drive.',
+                'This local developer build does not have Google Sign-In bundled yet. '
+                'Build with --dart-define-from-file=secrets/dart_defines.json, or load an '
+                'OAuth JSON once below.',
               ),
               const SizedBox(height: 12),
-              if (hasCreds)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text(
-                    'OAuth Credentials Loaded ✓ (tap to edit)',
-                    style:
-                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
-                  children: [
-                    const SizedBox(height: 6),
-                    credentialsSection,
-                  ],
-                )
-              else
-                credentialsSection,
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  if (hasCreds)
-                    OutlinedButton.icon(
-                      onPressed: () => _showImportSetupDialog(ctrl),
-                      icon: const Icon(Icons.file_upload_outlined),
-                      label: const Text('Import Google JSON'),
-                    ),
-                  FilledButton.icon(
-                    onPressed: ctrl.isSigningIn
-                        ? null
-                        : () async {
-                            await ctrl.saveGoogleCredentials(
-                              clientId: _clientIdController.text,
-                              clientSecret: _clientSecretController.text,
-                            );
-                            await ctrl.signInWithGoogle();
-                          },
-                    icon: ctrl.isSigningIn
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.login_rounded),
-                    label: const Text('Sign in with Google'),
-                  ),
-                ],
+              OutlinedButton.icon(
+                onPressed: () => _showDeveloperOAuthImportDialog(ctrl),
+                icon: const Icon(Icons.file_upload_outlined),
+                label: const Text('Load OAuth Config JSON'),
               ),
             ],
           ],
@@ -516,6 +343,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     TracklyController ctrl,
     AiProviderType selectedProvider,
   ) {
+    final hasSavedKey = ctrl.activeApiKey.trim().isNotEmpty;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -541,7 +370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               initialValue: selectedProvider,
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'AI Provider',
+                labelText: 'AI Model / Provider',
                 border: OutlineInputBorder(),
               ),
               items: AiProviderType.values.map((provider) {
@@ -593,24 +422,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             if (selectedProvider.requiresApiKey) ...[
               const SizedBox(height: 12),
-              if (ctrl.activeApiKey.trim().isNotEmpty)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text(
-                    '${selectedProvider.displayName} API Key Saved ✓ (tap to edit)',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.green,
+              if (hasSavedKey && !_isReplacingApiKey)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Colors.green.withValues(alpha: 0.3),
                     ),
                   ),
-                  children: [
-                    const SizedBox(height: 6),
-                    _buildApiKeyEditor(ctrl, selectedProvider),
-                  ],
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.key_rounded,
+                        color: Colors.green,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${selectedProvider.displayName} API Key Saved ✓',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: Colors.green.shade800,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _apiKeyController.clear();
+                            _obscureApiKey = true;
+                            _isReplacingApiKey = true;
+                          });
+                        },
+                        child: const Text('Replace'),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await ctrl.clearApiKey(selectedProvider);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${selectedProvider.displayName} API key removed.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Remove'),
+                      ),
+                    ],
+                  ),
                 )
               else
-                _buildApiKeyEditor(ctrl, selectedProvider),
+                _buildApiKeyEditor(
+                  ctrl,
+                  selectedProvider,
+                  showCancel: hasSavedKey,
+                ),
             ],
           ],
         ),
@@ -620,8 +493,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildApiKeyEditor(
     TracklyController ctrl,
-    AiProviderType selectedProvider,
-  ) {
+    AiProviderType selectedProvider, {
+    required bool showCancel,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -633,8 +507,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           decoration: InputDecoration(
             labelText: '${selectedProvider.displayName} API Key',
             hintText: selectedProvider == AiProviderType.gemini
-                ? 'Paste your Google AI Studio key'
-                : 'Paste API key',
+                ? 'Paste your personal Google AI Studio key'
+                : 'Paste your personal API key',
             border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               icon: Icon(
@@ -656,97 +530,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
         const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: () async {
-            await ctrl.saveApiKey(
-              selectedProvider,
-              _apiKeyController.text,
-            );
-            if (selectedProvider == AiProviderType.copilot) {
-              await ctrl.saveCopilotEndpoint(
-                _copilotEndpointController.text,
-              );
-            }
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    '${selectedProvider.displayName} key saved locally.',
-                  ),
-                ),
-              );
-            }
-          },
-          icon: const Icon(Icons.key_rounded),
-          label: const Text('Save API Key'),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDeviceTransferCard(TracklyController ctrl) {
-    final hasAnything =
-        ctrl.googleClientId.trim().isNotEmpty || ctrl.activeApiKey.trim().isNotEmpty;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.devices_rounded, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Transfer Setup Between Devices',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                ),
-              ],
+            FilledButton.icon(
+              onPressed: () async {
+                final keyText = _apiKeyController.text.trim();
+                if (keyText.isEmpty) return;
+                await ctrl.saveApiKey(selectedProvider, keyText);
+                if (selectedProvider == AiProviderType.copilot) {
+                  await ctrl.saveCopilotEndpoint(
+                    _copilotEndpointController.text,
+                  );
+                }
+                if (mounted) {
+                  setState(() {
+                    _apiKeyController.clear();
+                    _isReplacingApiKey = false;
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        '${selectedProvider.displayName} key saved on this device.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.key_rounded),
+              label: const Text('Save API Key'),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Moving between your phone and Windows PC? Copy one setup code here '
-              'and paste it on your other device instead of re-entering keys one by one. '
-              'Keep this code private.',
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: !hasAnything
-                      ? null
-                      : () async {
-                          final code = ctrl.exportSetupCode();
-                          await Clipboard.setData(ClipboardData(text: code));
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Setup code copied! Paste it on your other device.',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                  icon: const Icon(Icons.copy_rounded),
-                  label: const Text('Copy Setup Code'),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: () => _showImportSetupDialog(ctrl),
-                  icon: const Icon(Icons.paste_rounded),
-                  label: const Text('Paste Setup Code'),
-                ),
-              ],
-            ),
+            if (showCancel)
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _apiKeyController.clear();
+                    _isReplacingApiKey = false;
+                  });
+                },
+                child: const Text('Cancel'),
+              ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -782,11 +609,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             _infoRow(
               'Job Search Start Date',
-              startDate == null ? 'Not set (asks on first scan)' : dateFmt.format(startDate),
+              startDate == null
+                  ? 'Not set (asks on first scan)'
+                  : dateFmt.format(startDate),
             ),
             _infoRow(
               'Last Completed Scan',
-              lastScanDate == null ? 'Never scanned yet' : dateFmt.format(lastScanDate),
+              lastScanDate == null
+                  ? 'Never scanned yet'
+                  : dateFmt.format(lastScanDate),
             ),
             _infoRow(
               'Next Scan Window Starts',
@@ -930,14 +761,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _ImportSetupDialog extends StatefulWidget {
-  const _ImportSetupDialog();
+class _ImportOAuthJsonDialog extends StatefulWidget {
+  const _ImportOAuthJsonDialog();
 
   @override
-  State<_ImportSetupDialog> createState() => _ImportSetupDialogState();
+  State<_ImportOAuthJsonDialog> createState() => _ImportOAuthJsonDialogState();
 }
 
-class _ImportSetupDialogState extends State<_ImportSetupDialog> {
+class _ImportOAuthJsonDialogState extends State<_ImportOAuthJsonDialog> {
   final _inputController = TextEditingController();
   String? _parseError;
 
@@ -950,26 +781,21 @@ class _ImportSetupDialogState extends State<_ImportSetupDialog> {
   void _submit() {
     final text = _inputController.text.trim();
     if (text.isEmpty) {
-      setState(() => _parseError = 'Paste your Setup Code or Google JSON first.');
+      setState(() => _parseError = 'Paste the OAuth JSON first.');
       return;
     }
-    if (!text.startsWith('TRACKLY_SETUP_V1:')) {
-      try {
-        final decoded = jsonDecode(text) as Map<String, dynamic>;
-        final section = (decoded['installed'] ?? decoded['web'] ?? decoded)
-            as Map<String, dynamic>;
-        final id = (section['client_id'] as String? ?? '').trim();
-        if (id.isEmpty) {
-          setState(() => _parseError = 'Could not find "client_id" in JSON.');
-          return;
-        }
-      } catch (_) {
-        setState(() {
-          _parseError =
-              'Paste either a TRACKLY_SETUP_V1:... code or your downloaded Google JSON.';
-        });
+    try {
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
+      final section = (decoded['installed'] ?? decoded['web'] ?? decoded)
+          as Map<String, dynamic>;
+      final id = (section['client_id'] as String? ?? '').trim();
+      if (id.isEmpty) {
+        setState(() => _parseError = 'Could not find "client_id" in JSON.');
         return;
       }
+    } catch (_) {
+      setState(() => _parseError = 'Please paste valid Google OAuth JSON.');
+      return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
     Navigator.of(context).pop(text);
@@ -978,7 +804,7 @@ class _ImportSetupDialogState extends State<_ImportSetupDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Import Setup or Google JSON'),
+      title: const Text('Load Developer OAuth JSON'),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -987,8 +813,8 @@ class _ImportSetupDialogState extends State<_ImportSetupDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Paste either a Trackly Setup Code (from your other device) or the '
-                'contents of your downloaded Google OAuth JSON file.',
+                'Paste the contents of your downloaded Google OAuth JSON once. '
+                'Credentials are stored privately and never shown again in Settings.',
                 style: TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 12),
@@ -998,8 +824,7 @@ class _ImportSetupDialogState extends State<_ImportSetupDialog> {
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
-                  hintText:
-                      'TRACKLY_SETUP_V1:... or {"installed":{"client_id":"..."}}',
+                  hintText: '{"installed":{"client_id":"..."}}',
                   border: const OutlineInputBorder(),
                   errorText: _parseError,
                 ),
@@ -1018,7 +843,7 @@ class _ImportSetupDialogState extends State<_ImportSetupDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Import & Save'),
+          child: const Text('Import & Hide'),
         ),
       ],
     );

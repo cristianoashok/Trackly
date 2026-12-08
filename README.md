@@ -21,28 +21,19 @@ It signs in with your **Google account**, scans your **Gmail (read-only)** for j
 
 ---
 
-## 5-Minute Setup Guide (Non-Developer Friendly)
+## Building & Running (with Built-In 1-Click Google Login)
 
-### Step 1: Get a Free Google OAuth Client ID (for Gmail + Drive Sync)
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a new project named **Trackly**.
-2. Go to **APIs & Services → Library**, search for and **Enable** both:
-   - **Gmail API**
-   - **Google Drive API**
-3. Go to **APIs & Services → OAuth consent screen**:
-   - Choose **External** → Create.
-   - Fill in App Name (`Trackly`) and your email.
-   - Under **Test users**, add your own Gmail address (this lets you use your personal app immediately without waiting for public Google verification).
-4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Desktop app** (works for both Windows and Android loopback OAuth!).
-   - Copy the **Client ID** and **Client Secret**.
-5. Open Trackly → **Settings**, paste your **Client ID** and **Client Secret**, and tap **Sign in with Google**.
+1. Copy `secrets/dart_defines.example.json` to `secrets/dart_defines.json` (this file is git-ignored so credentials never leave your machine) and fill in your Google OAuth Client ID and Secret.
+2. Run or build with `--dart-define-from-file=secrets/dart_defines.json`:
+   ```powershell
+   flutter run -d windows --dart-define-from-file=secrets/dart_defines.json
+   flutter build apk --release --dart-define-from-file=secrets/dart_defines.json
+   ```
+3. In the app, users simply tap **Sign in with Google** (1 click — no OAuth fields are shown), then optionally pick their preferred AI model (**Google Gemini**, **ChatGPT**, **Claude**, **Copilot**, or **Basic Mode**) and paste their own API key.
 
-### Step 2: Get a Free Gemini API Key
-1. Go to [Google AI Studio](https://aistudio.google.com/apikey) and sign in with Google.
-2. Click **Create API Key** and copy it.
-3. Open Trackly → **Settings → AI Email Reader**, choose **Google Gemini**, paste the key, and tap **Save API Key**.
-
-*(Don't have an API key yet? Choose **Basic Mode (No AI)** in Settings to use built-in keyword matching.)*
+### Letting Other Users Sign In
+- **Up to 100 test users (free, instant):** In [Google Cloud Console](https://console.cloud.google.com/) → **Google Auth Platform → Audience**, keep status in **Testing** and add their Gmail addresses under **Test users**.
+- **Public release (everyone):** Switch **Audience** to **In production**, verify a domain with Privacy Policy & Terms of Service, and submit `gmail.readonly` + `drive.file` for **Google OAuth App Verification** (note: `gmail.readonly` is a restricted scope requiring Google review + CASA security assessment). Also use an **Android OAuth Client ID** (SHA-1) or backend auth proxy so a Desktop `client_secret` is never shipped in public binaries.
 
 ---
 

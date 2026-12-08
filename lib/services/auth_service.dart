@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../config/app_oauth_config.dart';
 import 'auth/oauth_stub.dart'
     if (dart.library.io) 'auth/oauth_desktop.dart';
 import 'settings_service.dart';
@@ -54,7 +55,7 @@ class AuthService {
     final cleanId = clientId.trim();
     if (cleanId.isEmpty) {
       throw Exception(
-        'Please enter your Google OAuth Client ID in Settings first (see Setup Guide).',
+        'Google Sign-In is not configured on this build yet. Build with --dart-define-from-file=secrets/dart_defines.json or import OAuth JSON once in Settings.',
       );
     }
 
@@ -100,8 +101,12 @@ class AuthService {
       return null;
     }
 
-    final clientId = await settings.loadGoogleClientId();
-    final clientSecret = await settings.loadGoogleClientSecret();
+    final clientId = AppOAuthConfig.hasBundledCredentials
+        ? AppOAuthConfig.defaultGoogleClientId.trim()
+        : await settings.loadGoogleClientId();
+    final clientSecret = AppOAuthConfig.hasBundledCredentials
+        ? AppOAuthConfig.defaultGoogleClientSecret.trim()
+        : await settings.loadGoogleClientSecret();
     if (clientId.isEmpty) return null;
 
     final refreshed = await refreshGoogleDesktopToken(
