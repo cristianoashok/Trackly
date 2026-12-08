@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/app_oauth_config.dart';
 import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
@@ -137,6 +139,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildFingerprintMemoryCard(ctrl, dateFmt),
                   const SizedBox(height: 16),
                   _buildDeepLogsCard(ctrl),
+                  const SizedBox(height: 16),
+                  _buildPrivacyAndLegalCard(),
                   const SizedBox(height: 24),
                 ],
               ),
@@ -737,6 +741,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildPrivacyAndLegalCard() {
+    final privacyUrl = AppOAuthConfig.privacyPolicyUrl.trim();
+    final termsUrl = AppOAuthConfig.termsOfServiceUrl.trim();
+
+    Future<void> openExternalOrInfo(String url, String fallbackTitle) async {
+      final parsed = Uri.tryParse(url);
+      if (parsed != null && parsed.scheme == 'https') {
+        final ok = await launchUrl(parsed, mode: LaunchMode.externalApplication);
+        if (ok) return;
+      }
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(fallbackTitle),
+          content: const SingleChildScrollView(
+            child: Text(
+              'Trackly requests read-only Gmail access (gmail.readonly) strictly to '
+              'detect job application updates and drive.file strictly to sync your own '
+              'trackly_data.json tracker file.\n\n'
+              'Your emails and job history are stored only on your device and in your '
+              'personal Google Drive—never sold or used for ads or model training, in '
+              'compliance with the Google API Services User Data Policy (Limited Use).\n\n'
+              'You can Sign Out in Settings or revoke access anytime at '
+              'myaccount.google.com/permissions.',
+              style: TextStyle(fontSize: 13.5, height: 1.45),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.privacy_tip_outlined, size: 26),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Privacy, Permissions & Terms',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Trackly only reads Gmail to match job emails and only writes '
+              'trackly_data.json to your personal Google Drive.',
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      openExternalOrInfo(privacyUrl, 'Trackly Privacy Policy'),
+                  icon: const Icon(Icons.policy_outlined),
+                  label: const Text('Privacy Policy'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      openExternalOrInfo(termsUrl, 'Trackly Terms of Service'),
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('Terms of Service'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 

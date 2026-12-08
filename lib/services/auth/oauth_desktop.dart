@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/app_oauth_config.dart';
 import '../app_logger.dart';
 
 class DesktopOAuthResult {
@@ -69,55 +70,69 @@ class _ResumeObserver with WidgetsBindingObserver {
   }
 }
 
-/// Posts to Google's token endpoint with brief foreground-wait + retry so
-/// Android devices (e.g. Samsung One UI) don't fail DNS lookup while returning
-/// from the browser tab to Trackly.
-Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
+/// Posts to Google's token endpoint (or the Option B HTTPS auth broker) with
+/// brief foreground-wait + retry so Android devices don't fail DNS lookup while
+/// returning from the browser tab to Trackly.
+Future<http.Response> _postTokenWithRetry(
+  Map<String, String> body, {
+  String? tokenProxyUrl,
+  http.Client? httpClient,
+}) async {
   if (Platform.isAndroid) {
     await _ResumeObserver().waitUntilResumed();
     await Future<void>.delayed(const Duration(milliseconds: 350));
   }
 
-  const maxAttempts = 4;
-  for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      AppLogger.instance.info(
-        LogCategory.oauth,
-        'POST oauth2.googleapis.com/token (attempt $attempt/$maxAttempts)',
-        verboseOnly: true,
-      );
-      return await http.post(
-        Uri.https('oauth2.googleapis.com', '/token'),
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: body,
-      );
-    } on SocketException catch (e) {
-      AppLogger.instance.warn(
-        LogCategory.oauth,
-        'SocketException on attempt $attempt: ${e.message} (osError=${e.osError})',
-      );
-      if (attempt == maxAttempts) {
-        throw Exception(
-          'Could not reach Google to finish sign-in (${e.message}). '
-          'Check Wi-Fi / mobile data (and if a VPN or firewall is blocking Trackly) and try again.',
+  final endpoint = AppOAuthConfig.resolveTokenEndpoint(tokenProxyUrl);
+  final ownsClient = httpClient == null;
+  final client = httpClient ?? http.Client();
+
+  try {
+    const maxAttempts = 4;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        AppLogger.instance.info(
+          LogCategory.oauth,
+          'POST ${endpoint.host}${endpoint.path} (attempt $attempt/$maxAttempts)',
+          verboseOnly: true,
         );
-      }
-      await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
-    } on http.ClientException catch (e) {
-      AppLogger.instance.warn(
-        LogCategory.oauth,
-        'ClientException on attempt $attempt: ${e.message}',
-      );
-      if (attempt == maxAttempts) {
-        throw Exception(
-          'Network connection interrupted during sign-in (${e.message}). '
-          'Please try again.',
+        return await client.post(
+          endpoint,
+          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: body,
         );
+      } on SocketException catch (e) {
+        AppLogger.instance.warn(
+          LogCategory.oauth,
+          'SocketException on attempt $attempt: ${e.message} (osError=${e.osError})',
+        );
+        if (attempt == maxAttempts) {
+          throw Exception(
+            'Could not reach Google to finish sign-in (${e.message}). '
+            'Check Wi-Fi / mobile data (and if a VPN or firewall is blocking Trackly) and try again.',
+          );
+        }
+        await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+      } on http.ClientException catch (e) {
+        AppLogger.instance.warn(
+          LogCategory.oauth,
+          'ClientException on attempt $attempt: ${e.message}',
+        );
+        if (attempt == maxAttempts) {
+          throw Exception(
+            'Network connection interrupted during sign-in (${e.message}). '
+            'Please try again.',
+          );
+        }
+        await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
       }
-      await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+    }
+  } finally {
+    if (ownsClient) {
+      client.close();
     }
   }
-  throw Exception('Failed to contact Google OAuth token endpoint.');
+  throw Exception('Failed to contact OAuth token endpoint.');
 }
 
 /// Performs Google OAuth 2.0 + PKCE using a temporary localhost HTTP callback
@@ -125,6 +140,7 @@ Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
 Future<DesktopOAuthResult> signInWithGoogleDesktop({
   required String clientId,
   String? clientSecret,
+  String? tokenProxyUrl,
   required List<String> scopes,
 }) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -257,11 +273,16 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       'grant_type': 'authorization_code',
       'code_verifier': codeVerifier,
     };
-    if (clientSecret != null && clientSecret.isNotEmpty) {
+    final hasProxy =
+        (tokenProxyUrl ?? AppOAuthConfig.oauthTokenProxyUrl).trim().isNotEmpty;
+    if (!hasProxy && clientSecret != null && clientSecret.isNotEmpty) {
       tokenBody['client_secret'] = clientSecret;
     }
 
-    final tokenResponse = await _postTokenWithRetry(tokenBody);
+    final tokenResponse = await _postTokenWithRetry(
+      tokenBody,
+      tokenProxyUrl: tokenProxyUrl,
+    );
     AppLogger.instance.info(
       LogCategory.oauth,
       'Token endpoint HTTP status=${tokenResponse.statusCode}',
@@ -308,7 +329,9 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
 Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   required String clientId,
   String? clientSecret,
+  String? tokenProxyUrl,
   required String refreshToken,
+  http.Client? httpClient,
 }) async {
   AppLogger.instance.info(
     LogCategory.oauth,
@@ -320,11 +343,17 @@ Future<DesktopOAuthResult> refreshGoogleDesktopToken({
     'refresh_token': refreshToken,
     'grant_type': 'refresh_token',
   };
-  if (clientSecret != null && clientSecret.isNotEmpty) {
+  final hasProxy =
+      (tokenProxyUrl ?? AppOAuthConfig.oauthTokenProxyUrl).trim().isNotEmpty;
+  if (!hasProxy && clientSecret != null && clientSecret.isNotEmpty) {
     body['client_secret'] = clientSecret;
   }
 
-  final response = await _postTokenWithRetry(body);
+  final response = await _postTokenWithRetry(
+    body,
+    tokenProxyUrl: tokenProxyUrl,
+    httpClient: httpClient,
+  );
   final decoded = jsonDecode(response.body) as Map<String, dynamic>;
   if (response.statusCode != 200) {
     AppLogger.instance.error(

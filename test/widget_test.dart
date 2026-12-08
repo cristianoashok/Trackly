@@ -1,9 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:trackly/config/app_oauth_config.dart';
 import 'package:trackly/models/ai_provider.dart';
 import 'package:trackly/models/app_data.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
+import 'package:trackly/services/auth/oauth_desktop.dart';
 import 'package:trackly/services/auth_service.dart';
 import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
@@ -156,6 +162,13 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Deep Diagnostic Logs'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Privacy, Permissions & Terms'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Privacy, Permissions & Terms'), findsOneWidget);
   });
 
   testWidgets('LogsScreen displays and filters deep diagnostic logs safely',
@@ -253,5 +266,38 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
     expect(controller.activeApiKey, isEmpty);
+  });
+
+  test('AppOAuthConfig and refreshGoogleDesktopToken use HTTPS proxy without sending client_secret',
+      () async {
+    expect(
+      () => AppOAuthConfig.resolveTokenEndpoint('http://example.com/token'),
+      throwsArgumentError,
+    );
+
+    Uri? capturedUri;
+    Map<String, String>? capturedFields;
+    final mockClient = MockClient((request) async {
+      capturedUri = request.url;
+      capturedFields = request.bodyFields;
+      return http.Response(
+        jsonEncode({'access_token': 'new-access-token', 'expires_in': 3600}),
+        200,
+      );
+    });
+
+    final result = await refreshGoogleDesktopToken(
+      clientId: 'app-id.apps.googleusercontent.com',
+      clientSecret: 'should-never-be-sent',
+      tokenProxyUrl: 'https://auth.trackly.example/token',
+      refreshToken: 'refresh-123',
+      httpClient: mockClient,
+    );
+
+    expect(capturedUri.toString(), 'https://auth.trackly.example/token');
+    expect(capturedFields?['client_id'], 'app-id.apps.googleusercontent.com');
+    expect(capturedFields?['refresh_token'], 'refresh-123');
+    expect(capturedFields?.containsKey('client_secret'), isFalse);
+    expect(result.accessToken, 'new-access-token');
   });
 }

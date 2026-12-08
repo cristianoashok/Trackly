@@ -68,6 +68,7 @@ class AuthService {
     final result = await signInWithGoogleDesktop(
       clientId: cleanId,
       clientSecret: clientSecret?.trim(),
+      tokenProxyUrl: AppOAuthConfig.oauthTokenProxyUrl,
       scopes: requiredScopes,
     );
 
@@ -112,6 +113,7 @@ class AuthService {
     final refreshed = await refreshGoogleDesktopToken(
       clientId: clientId,
       clientSecret: clientSecret,
+      tokenProxyUrl: AppOAuthConfig.oauthTokenProxyUrl,
       refreshToken: session.refreshToken!,
     );
 

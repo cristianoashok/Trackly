@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+
 /// Result from desktop OAuth PKCE flow.
 class DesktopOAuthResult {
   final String accessToken;
@@ -15,6 +17,7 @@ class DesktopOAuthResult {
 Future<DesktopOAuthResult> signInWithGoogleDesktop({
   required String clientId,
   String? clientSecret,
+  String? tokenProxyUrl,
   required List<String> scopes,
 }) {
   throw UnsupportedError('Desktop OAuth loopback is only supported on desktop.');
@@ -23,7 +26,9 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
 Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   required String clientId,
   String? clientSecret,
+  String? tokenProxyUrl,
   required String refreshToken,
+  http.Client? httpClient,
 }) {
   throw UnsupportedError('Desktop OAuth refresh is only supported on desktop.');
 }
