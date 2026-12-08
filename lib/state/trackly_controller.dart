@@ -4,6 +4,7 @@ import '../models/ai_provider.dart';
 import '../models/app_data.dart';
 import '../models/job_application.dart';
 import '../services/ai_classifier_service.dart';
+import '../services/app_logger.dart';
 import '../services/auth_service.dart';
 import '../services/drive_sync_service.dart';
 import '../services/job_scanner_service.dart';
@@ -66,7 +67,15 @@ class TracklyController extends ChangeNotifier {
     googleClientId = await _settings.loadGoogleClientId();
     googleClientSecret = await _settings.loadGoogleClientSecret();
     copilotEndpoint = await _settings.loadCopilotEndpoint();
+    AppLogger.instance.deepLoggingEnabled =
+        await _settings.loadDeepLoggingEnabled();
     user = await _auth.restoreSignedInUser();
+
+    AppLogger.instance.info(
+      LogCategory.app,
+      'Trackly initialized (jobs=${data.jobs.length}, fingerprints=${data.fingerprints.length}, '
+      'signedIn=${user != null}, ai=${selectedProvider.name})',
+    );
 
     isInitialized = true;
     notifyListeners();
@@ -81,6 +90,16 @@ class TracklyController extends ChangeNotifier {
   void clearMessages() {
     statusMessage = null;
     errorMessage = null;
+    notifyListeners();
+  }
+
+  Future<void> setDeepLoggingEnabled(bool enabled) async {
+    AppLogger.instance.deepLoggingEnabled = enabled;
+    await _settings.saveDeepLoggingEnabled(enabled);
+    AppLogger.instance.info(
+      LogCategory.app,
+      'Deep logging ${enabled ? "enabled" : "disabled"}.',
+    );
     notifyListeners();
   }
 
@@ -128,7 +147,7 @@ class TracklyController extends ChangeNotifier {
       notifyListeners();
       await syncWithDrive(silent: false);
     } catch (e) {
-      debugPrint('[Trackly] signInWithGoogle error: $e');
+      AppLogger.instance.error(LogCategory.oauth, 'signInWithGoogle failed: $e');
       errorMessage = e.toString().replaceFirst('Exception: ', '');
       statusMessage = null;
     } finally {

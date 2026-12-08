@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackly/models/job_application.dart';
+import 'package:trackly/services/app_logger.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
+import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
 
 void main() {
@@ -85,5 +87,38 @@ void main() {
     expect(find.text('Trackly Settings'), findsOneWidget);
     expect(find.text('Google Account (Gmail + Drive Sync)'), findsOneWidget);
     expect(find.text('AI Email Reader'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Deep Diagnostic Logs'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Deep Diagnostic Logs'), findsOneWidget);
+  });
+
+  testWidgets('LogsScreen displays and filters deep diagnostic logs safely',
+      (WidgetTester tester) async {
+    AppLogger.instance.clear();
+    final masked = AppLogger.describeSecret('GOCSPX-superSecretValue12345');
+    expect(masked, contains('prefix="GOCSPX-..."'));
+    expect(masked, isNot(contains('superSecretValue12345')));
+
+    AppLogger.instance.info(LogCategory.oauth, 'OAuth test event');
+    AppLogger.instance.error(LogCategory.drive, 'Drive test error');
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: LogsScreen(),
+      ),
+    );
+
+    expect(find.textContaining('OAuth test event'), findsOneWidget);
+    expect(find.textContaining('Drive test error'), findsOneWidget);
+
+    await tester.tap(find.text('OAuth (1)'));
+    await tester.pump();
+
+    expect(find.textContaining('OAuth test event'), findsOneWidget);
+    expect(find.textContaining('Drive test error'), findsNothing);
   });
 }

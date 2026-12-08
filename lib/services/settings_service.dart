@@ -18,6 +18,7 @@ class SettingsService {
   static const _keyUserEmail = 'userEmail';
   static const _keyUserName = 'userName';
   static const _keyDriveFileId = 'driveFileId';
+  static const _keyDeepLogging = 'deepLoggingEnabled';
 
   Map<String, dynamic>? _cache;
 
@@ -170,6 +171,17 @@ class SettingsService {
     map.remove(_keyUserEmail);
     map.remove(_keyUserName);
     map.remove(_keyDriveFileId);
+    await _saveMap(map);
+  }
+
+  Future<bool> loadDeepLoggingEnabled() async {
+    final map = await _loadMap();
+    return map[_keyDeepLogging] as bool? ?? true;
+  }
+
+  Future<void> saveDeepLoggingEnabled(bool enabled) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyDeepLogging] = enabled;
     await _saveMap(map);
   }
 }

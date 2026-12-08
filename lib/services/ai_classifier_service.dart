@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/ai_provider.dart';
 import '../models/job_application.dart';
+import 'app_logger.dart';
 import 'gmail_service.dart';
 
 /// Structured result returned by the email classifier (Gemini AI or Rules fallback).
@@ -138,6 +139,10 @@ Body: ${email.bodyText}
     );
 
     if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
       throw Exception(
         'Gemini API error (${response.statusCode}): ${response.body}',
       );

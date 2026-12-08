@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_logger.dart';
+
 class DesktopOAuthResult {
   final String accessToken;
   final String? refreshToken;
@@ -35,6 +37,11 @@ class _ResumeObserver with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'AppLifecycleState changed -> $state',
+      verboseOnly: true,
+    );
     if (state == AppLifecycleState.resumed && !_completer.isCompleted) {
       _completer.complete();
     }
@@ -45,11 +52,18 @@ class _ResumeObserver with WidgetsBindingObserver {
     if (current == null || current == AppLifecycleState.resumed) {
       return Future.value();
     }
-    debugPrint('[Trackly OAuth] Waiting for Trackly to return to foreground (state=$current)...');
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'Waiting for Trackly to return to foreground (current=$current)...',
+      verboseOnly: true,
+    );
     WidgetsBinding.instance.addObserver(this);
     return _completer.future
         .timeout(timeout, onTimeout: () {
-          debugPrint('[Trackly OAuth] Foreground wait timed out; attempting network call anyway.');
+          AppLogger.instance.warn(
+            LogCategory.oauth,
+            'Foreground wait timed out after ${timeout.inSeconds}s; attempting token call.',
+          );
         })
         .whenComplete(() => WidgetsBinding.instance.removeObserver(this));
   }
@@ -67,12 +81,21 @@ Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
   const maxAttempts = 4;
   for (var attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
+      AppLogger.instance.info(
+        LogCategory.oauth,
+        'POST oauth2.googleapis.com/token (attempt $attempt/$maxAttempts)',
+        verboseOnly: true,
+      );
       return await http.post(
         Uri.https('oauth2.googleapis.com', '/token'),
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body: body,
       );
     } on SocketException catch (e) {
+      AppLogger.instance.warn(
+        LogCategory.oauth,
+        'SocketException on attempt $attempt: ${e.message} (osError=${e.osError})',
+      );
       if (attempt == maxAttempts) {
         throw Exception(
           'Could not reach Google to finish sign-in (${e.message}). '
@@ -81,6 +104,10 @@ Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
       }
       await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
     } on http.ClientException catch (e) {
+      AppLogger.instance.warn(
+        LogCategory.oauth,
+        'ClientException on attempt $attempt: ${e.message}',
+      );
       if (attempt == maxAttempts) {
         throw Exception(
           'Network connection interrupted during sign-in (${e.message}). '
@@ -108,6 +135,15 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
     sha256.convert(utf8.encode(codeVerifier)).bytes,
   );
 
+  AppLogger.instance.info(
+    LogCategory.oauth,
+    'OAuth config: platform=${Platform.operatingSystem}, '
+    'clientId=${AppLogger.describeClientId(clientId)}, '
+    'clientSecret=${AppLogger.describeSecret(clientSecret)}, '
+    'redirectUri=$redirectUri',
+    verboseOnly: true,
+  );
+
   final authUri = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
     'client_id': clientId,
     'redirect_uri': redirectUri,
@@ -124,7 +160,10 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
     final launchMode = Platform.isAndroid
         ? LaunchMode.inAppBrowserView
         : LaunchMode.externalApplication;
-    debugPrint('[Trackly OAuth] Starting PKCE flow (mode=$launchMode, redirect=$redirectUri)');
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'Launching Google consent browser (mode=$launchMode)...',
+    );
     final launched = await launchUrl(authUri, mode: launchMode);
     if (!launched) {
       throw Exception('Could not open browser for Google Sign-In.');
@@ -133,6 +172,11 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
     final completer = Completer<String>();
     late final StreamSubscription<HttpRequest> sub;
     sub = server.listen((request) async {
+      AppLogger.instance.info(
+        LogCategory.oauth,
+        'Loopback HTTP request: ${request.method} ${request.uri.path}',
+        verboseOnly: true,
+      );
       if (request.uri.path != '/callback') {
         request.response
           ..statusCode = HttpStatus.notFound
@@ -146,6 +190,10 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
 
       request.response.headers.contentType = ContentType.html;
       if (error != null || code == null || returnedState != state) {
+        AppLogger.instance.warn(
+          LogCategory.oauth,
+          'Callback failed: error=$error hasCode=${code != null} stateMatch=${returnedState == state}',
+        );
         request.response.write(
           '<html><body style="font-family:sans-serif;padding:40px">'
           '<h2>Sign-in cancelled or failed</h2>'
@@ -191,7 +239,10 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       const Duration(minutes: 3),
       onTimeout: () => throw TimeoutException('Google Sign-In timed out.'),
     );
-    debugPrint('[Trackly OAuth] Received auth code from Google callback.');
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'Received auth code (len=${code.length}).',
+    );
 
     if (Platform.isAndroid) {
       try {
@@ -210,15 +261,21 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       tokenBody['client_secret'] = clientSecret;
     }
 
-    debugPrint('[Trackly OAuth] Exchanging auth code for token (hasSecret=${clientSecret != null && clientSecret.isNotEmpty})...');
     final tokenResponse = await _postTokenWithRetry(tokenBody);
-    debugPrint('[Trackly OAuth] Token endpoint status=${tokenResponse.statusCode}');
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'Token endpoint HTTP status=${tokenResponse.statusCode}',
+    );
 
     final decoded = jsonDecode(tokenResponse.body) as Map<String, dynamic>;
     if (tokenResponse.statusCode != 200) {
       final errCode = decoded['error'] as String?;
       final errDesc = decoded['error_description'] as String?;
-      debugPrint('[Trackly OAuth] Token error=$errCode desc=$errDesc');
+      AppLogger.instance.error(
+        LogCategory.oauth,
+        'Token exchange failed: status=${tokenResponse.statusCode} '
+        'error=$errCode desc=$errDesc body=${tokenResponse.body}',
+      );
       if (errCode == 'invalid_client') {
         throw Exception(
           'Google rejected your Client ID or Client Secret ($errDesc). '
@@ -232,6 +289,11 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
     }
 
     final expiresIn = (decoded['expires_in'] as num?)?.toInt() ?? 3600;
+    AppLogger.instance.info(
+      LogCategory.oauth,
+      'Token exchange succeeded (expiresIn=${expiresIn}s, '
+      'hasRefreshToken=${decoded['refresh_token'] != null}).',
+    );
     return DesktopOAuthResult(
       accessToken: decoded['access_token'] as String,
       refreshToken: decoded['refresh_token'] as String?,
@@ -248,6 +310,11 @@ Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   String? clientSecret,
   required String refreshToken,
 }) async {
+  AppLogger.instance.info(
+    LogCategory.oauth,
+    'Refreshing access token for clientId=${AppLogger.describeClientId(clientId)}...',
+    verboseOnly: true,
+  );
   final body = <String, String>{
     'client_id': clientId,
     'refresh_token': refreshToken,
@@ -260,6 +327,10 @@ Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   final response = await _postTokenWithRetry(body);
   final decoded = jsonDecode(response.body) as Map<String, dynamic>;
   if (response.statusCode != 200) {
+    AppLogger.instance.error(
+      LogCategory.oauth,
+      'Refresh token failed (${response.statusCode}): ${response.body}',
+    );
     throw Exception(
       decoded['error_description'] ??
           decoded['error'] ??

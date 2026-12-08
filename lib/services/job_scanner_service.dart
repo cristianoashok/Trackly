@@ -3,6 +3,7 @@ import '../models/app_data.dart';
 import '../models/email_fingerprint.dart';
 import '../models/job_application.dart';
 import 'ai_classifier_service.dart';
+import 'app_logger.dart';
 import 'gmail_service.dart';
 
 /// Live progress emitted while scanning Gmail and classifying new emails.
@@ -87,9 +88,20 @@ class JobScannerService {
       message: 'Checking Gmail for new emails...',
     ));
 
+    AppLogger.instance.info(
+      LogCategory.gmail,
+      'Listing Gmail messages after ${normalizedStart.toIso8601String().substring(0, 10)} '
+      '(provider=${aiProvider.name}, existingFingerprints=${currentData.fingerprints.length})',
+    );
+
     final messageIds = await _gmailService.listMessageIds(
       accessToken: accessToken,
       effectiveStartDate: normalizedStart,
+    );
+
+    AppLogger.instance.info(
+      LogCategory.gmail,
+      'Gmail returned ${messageIds.length} candidate message IDs in window.',
     );
 
     final workingJobs = List<JobApplication>.from(currentData.jobs);
@@ -261,6 +273,12 @@ class JobScannerService {
       updatedAt: now,
       jobs: workingJobs,
       fingerprints: workingFingerprints,
+    );
+
+    AppLogger.instance.info(
+      LogCategory.gmail,
+      'Scan summary: checked=${messageIds.length}, skippedFingerprinted=$skippedFingerprinted, '
+      'ignored=$ignoredNonJob, aiAnalyzed=$analyzedWithAi, added=$jobsAdded, updated=$jobsUpdated',
     );
 
     return ScanResult(

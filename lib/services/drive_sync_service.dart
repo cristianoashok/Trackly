@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/app_data.dart';
+import 'app_logger.dart';
 
 /// Syncs `trackly_data.json` (jobs, lastScanDate, and email fingerprints)
 /// with the user's Google Drive using the `drive.file` scope.
@@ -26,6 +27,10 @@ class DriveSyncService {
     });
     final response = await _client.get(uri, headers: _authHeaders(accessToken));
     if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.drive,
+        'Drive search failed (${response.statusCode}): ${response.body}',
+      );
       throw Exception(
           'Google Drive search failed (${response.statusCode}): ${response.body}');
     }
@@ -153,6 +158,11 @@ class DriveSyncService {
     required TracklyCloudData localData,
     String? cachedFileId,
   }) async {
+    AppLogger.instance.info(
+      LogCategory.drive,
+      'Starting Drive sync (localJobs=${localData.jobs.length}, localFingerprints=${localData.fingerprints.length})',
+      verboseOnly: true,
+    );
     final downloaded = await downloadData(
       accessToken: accessToken,
       cachedFileId: cachedFileId,
@@ -164,6 +174,10 @@ class DriveSyncService {
       accessToken: accessToken,
       data: merged,
       existingFileId: downloaded.fileId,
+    );
+    AppLogger.instance.info(
+      LogCategory.drive,
+      'Drive sync complete (fileId=$fileId, mergedJobs=${merged.jobs.length}, fingerprints=${merged.fingerprints.length})',
     );
     return (fileId: fileId, merged: merged);
   }

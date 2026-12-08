@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/ai_provider.dart';
+import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
+import 'logs_screen.dart';
 
 /// Settings screen for Google Sign-In, Google Drive sync, AI API providers
 /// (Gemini active + ChatGPT, Claude, Copilot listed), and rolling scan memory.
@@ -114,6 +116,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildAiProviderCard(ctrl, selectedProvider),
                   const SizedBox(height: 16),
                   _buildFingerprintMemoryCard(ctrl, dateFmt),
+                  const SizedBox(height: 16),
+                  _buildDeepLogsCard(ctrl),
                   const SizedBox(height: 24),
                 ],
               ),
@@ -569,6 +573,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildDeepLogsCard(TracklyController ctrl) {
+    return AnimatedBuilder(
+      animation: AppLogger.instance,
+      builder: (context, _) {
+        final count = AppLogger.instance.entries.length;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.bug_report_outlined, size: 26),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Deep Diagnostic Logs',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Captures OAuth, Drive sync, Gmail, AI, and UI error details inside '
+                  'the app (without needing a USB cable). Secrets and API keys are masked.',
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Deep Verbose Logging'),
+                  value: AppLogger.instance.deepLoggingEnabled,
+                  onChanged: ctrl.setDeepLoggingEnabled,
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const LogsScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.receipt_long_rounded),
+                      label: Text('View / Copy Logs ($count)'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

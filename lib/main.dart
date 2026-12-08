@@ -1,10 +1,31 @@
+import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 
+import 'services/app_logger.dart';
 import 'state/trackly_controller.dart';
 import 'ui/screens/home_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  final originalOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    AppLogger.instance.error(
+      LogCategory.ui,
+      'FlutterError: ${details.exceptionAsString()}',
+    );
+    originalOnError?.call(details);
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AppLogger.instance.error(
+      LogCategory.ui,
+      'Uncaught error: $error\n$stack',
+    );
+    return false;
+  };
+
   runApp(const TracklyApp());
 }
 
