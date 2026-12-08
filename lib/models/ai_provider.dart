@@ -41,7 +41,7 @@ enum AiProviderType {
   String get helperDescription {
     switch (this) {
       case AiProviderType.gemini:
-        return 'Uses Gemini 2.5 Flash via Google AI Studio (free tier available).';
+        return 'Uses Gemini 3.5 Flash-Lite via Google AI Studio (free tier available).';
       case AiProviderType.chatgpt:
         return 'Save your OpenAI API key now; connector ready for activation.';
       case AiProviderType.claude:

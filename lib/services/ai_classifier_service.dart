@@ -83,7 +83,7 @@ class AiClassifierService {
   }) async {
     final uri = Uri.https(
       'generativelanguage.googleapis.com',
-      '/v1beta/models/gemini-2.5-flash:generateContent',
+      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
       {'key': apiKey},
     );
 
@@ -120,23 +120,41 @@ Date: ${email.receivedAt.toIso8601String()}
 Body: ${email.bodyText}
 ''';
 
-    final response = await _client.post(
-      uri,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {'text': prompt},
-            ],
-          }
-        ],
-        'generationConfig': {
-          'temperature': 0.1,
-          'responseMimeType': 'application/json',
-        },
-      }),
-    );
+    final requestBody = jsonEncode({
+      'contents': [
+        {
+          'parts': [
+            {'text': prompt},
+          ],
+        }
+      ],
+      'generationConfig': {
+        'temperature': 0.1,
+        'responseMimeType': 'application/json',
+      },
+    });
+
+    late http.Response response;
+    const maxAttempts = 3;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      response = await _client.post(
+        uri,
+        headers: {'Content-Type': 'application/json'},
+        body: requestBody,
+      );
+      if (response.statusCode == 200) break;
+      if ((response.statusCode == 429 || response.statusCode == 503) &&
+          attempt < maxAttempts) {
+        final waitSeconds = attempt * 4;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          'Gemini rate-limited (${response.statusCode}); retrying in ${waitSeconds}s...',
+        );
+        await Future<void>.delayed(Duration(seconds: waitSeconds));
+        continue;
+      }
+      break;
+    }
 
     if (response.statusCode != 200) {
       AppLogger.instance.error(

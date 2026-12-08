@@ -47,14 +47,14 @@ class GmailService {
     final y = queryDate.year.toString().padLeft(4, '0');
     final m = queryDate.month.toString().padLeft(2, '0');
     final d = queryDate.day.toString().padLeft(2, '0');
-    return 'after:$y/$m/$d -in:chats -in:drafts -in:spam -in:trash';
+    return 'after:$y/$m/$d -in:chats -in:drafts -in:spam -in:trash -category:social -category:forums';
   }
 
   /// Lists Gmail message IDs inside the rolling date window.
   Future<List<String>> listMessageIds({
     required String accessToken,
     required DateTime effectiveStartDate,
-    int maxMessages = 150,
+    int maxMessages = 300,
   }) async {
     final query = buildGmailQuery(effectiveStartDate);
     final ids = <String>[];

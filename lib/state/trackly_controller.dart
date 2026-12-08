@@ -282,6 +282,11 @@ class TracklyController extends ChangeNotifier {
           scanProgress = progress;
           notifyListeners();
         },
+        onCheckpoint: (partial) async {
+          data = partial;
+          await _settings.saveCloudData(data);
+          notifyListeners();
+        },
       );
 
       data = result.updatedData;

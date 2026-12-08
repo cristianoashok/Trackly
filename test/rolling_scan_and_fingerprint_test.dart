@@ -102,6 +102,7 @@ void main() {
         }
 
         if (url.contains('generativelanguage.googleapis.com')) {
+          expect(url, contains('gemini-3.5-flash-lite:generateContent'));
           geminiCalls++;
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final prompt = (((body['contents'] as List).first as Map)['parts']
