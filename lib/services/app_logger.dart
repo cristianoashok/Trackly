@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -62,6 +63,7 @@ class AppLogger extends ChangeNotifier {
 
   final List<AppLogEntry> _entries = [];
   bool deepLoggingEnabled = true;
+  bool _notifyScheduled = false;
 
   List<AppLogEntry> get entries => List.unmodifiable(_entries);
 
@@ -84,7 +86,20 @@ class AppLogger extends ChangeNotifier {
       _entries.removeRange(0, _entries.length - _maxEntries);
     }
     debugPrint('[Trackly ${category.label}] [$level] $message');
-    notifyListeners();
+    _scheduleNotify();
+  }
+
+  /// Defers ChangeNotifier updates out of synchronous build/layout/error
+  /// phases so logging inside FlutterError.onError can never recurse or freeze.
+  void _scheduleNotify() {
+    if (_notifyScheduled || !hasListeners) return;
+    _notifyScheduled = true;
+    Timer.run(() {
+      _notifyScheduled = false;
+      if (hasListeners) {
+        notifyListeners();
+      }
+    });
   }
 
   void info(LogCategory category, String message, {bool verboseOnly = false}) {
@@ -101,15 +116,15 @@ class AppLogger extends ChangeNotifier {
 
   void clear() {
     _entries.clear();
-    notifyListeners();
+    _scheduleNotify();
   }
 
   String exportAllText() {
     return _entries.map((e) => e.formatLine()).join('\n');
   }
 
-  /// Safely summarizes a secret/key for diagnostics (prefix + length) without
-  /// ever revealing the full sensitive value.
+  /// Safely summarizes a secret/key for diagnostics (prefix + length + 4-char
+  /// irreversible checksum) without ever revealing the full sensitive value.
   static String describeSecret(String? value) {
     final raw = value ?? '';
     final trimmed = raw.trim();

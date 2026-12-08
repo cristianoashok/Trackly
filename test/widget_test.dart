@@ -1,16 +1,54 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackly/models/ai_provider.dart';
+import 'package:trackly/models/app_data.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
+import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
 import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
 
+class _InMemorySettingsService extends SettingsService {
+  TracklyCloudData _cloudData = TracklyCloudData.empty();
+  String _clientId = '';
+  String _clientSecret = '';
+  AiProviderType _provider = AiProviderType.gemini;
+
+  @override
+  Future<TracklyCloudData> loadCloudData() async => _cloudData;
+
+  @override
+  Future<void> saveCloudData(TracklyCloudData data) async => _cloudData = data;
+
+  @override
+  Future<AiProviderType> loadSelectedAiProvider() async => _provider;
+
+  @override
+  Future<void> saveSelectedAiProvider(AiProviderType provider) async =>
+      _provider = provider;
+
+  @override
+  Future<String> loadGoogleClientId() async => _clientId;
+
+  @override
+  Future<void> saveGoogleClientId(String clientId) async =>
+      _clientId = clientId.trim();
+
+  @override
+  Future<String> loadGoogleClientSecret() async => _clientSecret;
+
+  @override
+  Future<void> saveGoogleClientSecret(String clientSecret) async =>
+      _clientSecret = clientSecret.trim();
+}
+
 void main() {
   testWidgets('HomeScreen renders Trackly header and empty welcome actions',
       (WidgetTester tester) async {
-    final controller = TracklyController()..isInitialized = true;
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -27,7 +65,7 @@ void main() {
   testWidgets('HomeScreen displays jobs and filters by status',
       (WidgetTester tester) async {
     final now = DateTime(2026, 12, 7);
-    final controller = TracklyController()
+    final controller = TracklyController(settings: _InMemorySettingsService())
       ..isInitialized = true
       ..data = TracklyController().data.copyWith(
         jobs: [
@@ -77,7 +115,8 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    final controller = TracklyController()..isInitialized = true;
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true;
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsScreen(controller: controller),
@@ -111,6 +150,7 @@ void main() {
         home: LogsScreen(),
       ),
     );
+    await tester.pump(Duration.zero);
 
     expect(find.textContaining('OAuth test event'), findsOneWidget);
     expect(find.textContaining('Drive test error'), findsOneWidget);
@@ -120,5 +160,30 @@ void main() {
 
     expect(find.textContaining('OAuth test event'), findsOneWidget);
     expect(find.textContaining('Drive test error'), findsNothing);
+  });
+
+  testWidgets('SettingsScreen Import Google JSON dialog saves cleanly without assertion',
+      (WidgetTester tester) async {
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(controller: controller),
+      ),
+    );
+
+    await tester.tap(find.text('Import Google JSON'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).last,
+      '{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-testsecret123"}}',
+    );
+    await tester.tap(find.text('Import & Save'));
+    await tester.pumpAndSettle();
+
+    expect(controller.googleClientId, '123.apps.googleusercontent.com');
+    expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
+    expect(tester.takeException(), isNull);
   });
 }

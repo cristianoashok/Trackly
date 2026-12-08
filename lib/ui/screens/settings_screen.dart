@@ -143,79 +143,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _showImportGoogleJsonDialog(TracklyController ctrl) async {
-    final jsonController = TextEditingController();
-    String? parseError;
-
+    FocusManager.instance.primaryFocus?.unfocus();
     final imported = await showDialog<({String id, String secret})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Import Google OAuth JSON'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'In Google Cloud Console, click "Download JSON" on your Desktop OAuth client, '
-                  'open the file, and paste its full text below. This prevents typing mistakes.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: jsonController,
-                  maxLines: 6,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    hintText: '{"installed":{"client_id":"...","client_secret":"..."}}',
-                    border: const OutlineInputBorder(),
-                    errorText: parseError,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                try {
-                  final decoded =
-                      jsonDecode(jsonController.text.trim()) as Map<String, dynamic>;
-                  final section = (decoded['installed'] ??
-                      decoded['web'] ??
-                      decoded) as Map<String, dynamic>;
-                  final id = (section['client_id'] as String? ?? '').trim();
-                  final secret =
-                      (section['client_secret'] as String? ?? '').trim();
-                  if (id.isEmpty) {
-                    setDialogState(
-                      () => parseError = 'Could not find "client_id" in JSON.',
-                    );
-                    return;
-                  }
-                  Navigator.of(ctx).pop((id: id, secret: secret));
-                } catch (_) {
-                  setDialogState(
-                    () => parseError =
-                        'Invalid JSON. Paste the full contents of client_secret_*.json.',
-                  );
-                }
-              },
-              child: const Text('Import & Save'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _ImportGoogleJsonDialog(),
     );
-    jsonController.dispose();
 
-    if (imported != null) {
+    if (imported != null && mounted) {
       setState(() {
         _clientIdController.text = imported.id;
         _clientSecretController.text = imported.secret;
@@ -760,6 +694,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Expanded(flex: 5, child: Text(value)),
         ],
       ),
+    );
+  }
+}
+
+class _ImportGoogleJsonDialog extends StatefulWidget {
+  const _ImportGoogleJsonDialog();
+
+  @override
+  State<_ImportGoogleJsonDialog> createState() =>
+      _ImportGoogleJsonDialogState();
+}
+
+class _ImportGoogleJsonDialogState extends State<_ImportGoogleJsonDialog> {
+  final _jsonController = TextEditingController();
+  String? _parseError;
+
+  @override
+  void dispose() {
+    _jsonController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    try {
+      final decoded =
+          jsonDecode(_jsonController.text.trim()) as Map<String, dynamic>;
+      final section = (decoded['installed'] ?? decoded['web'] ?? decoded)
+          as Map<String, dynamic>;
+      final id = (section['client_id'] as String? ?? '').trim();
+      final secret = (section['client_secret'] as String? ?? '').trim();
+      if (id.isEmpty) {
+        setState(() => _parseError = 'Could not find "client_id" in JSON.');
+        return;
+      }
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).pop((id: id, secret: secret));
+    } catch (_) {
+      setState(() {
+        _parseError =
+            'Invalid JSON. Paste the full contents of your downloaded Google JSON.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Import Google OAuth JSON'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Open your downloaded Google JSON file, copy its full text, and paste it below. '
+                'This prevents typing mistakes.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _jsonController,
+                maxLines: 6,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  hintText:
+                      '{"installed":{"client_id":"...","client_secret":"..."}}',
+                  border: const OutlineInputBorder(),
+                  errorText: _parseError,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Import & Save'),
+        ),
+      ],
     );
   }
 }

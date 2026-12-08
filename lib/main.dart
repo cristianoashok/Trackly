@@ -9,20 +9,35 @@ import 'ui/screens/home_screen.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
+  var handlingError = false;
   final originalOnError = FlutterError.onError;
   FlutterError.onError = (FlutterErrorDetails details) {
-    AppLogger.instance.error(
-      LogCategory.ui,
-      'FlutterError: ${details.exceptionAsString()}',
-    );
+    if (!handlingError) {
+      handlingError = true;
+      try {
+        AppLogger.instance.error(
+          LogCategory.ui,
+          'FlutterError: ${details.exceptionAsString()}',
+        );
+      } finally {
+        handlingError = false;
+      }
+    }
     originalOnError?.call(details);
   };
 
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
-    AppLogger.instance.error(
-      LogCategory.ui,
-      'Uncaught error: $error\n$stack',
-    );
+    if (!handlingError) {
+      handlingError = true;
+      try {
+        AppLogger.instance.error(
+          LogCategory.ui,
+          'Uncaught error: $error\n$stack',
+        );
+      } finally {
+        handlingError = false;
+      }
+    }
     return false;
   };
 
