@@ -244,27 +244,30 @@ $itemsBuffer
             .timeout(const Duration(seconds: 30));
       } on SocketException catch (e) {
         if (attempt == maxAttempts) rethrow;
+        final waitSec = attempt * 2;
         AppLogger.instance.warn(
           LogCategory.ai,
-          'Gemini socket error (${e.message}); retrying in ${attempt}s...',
+          'Gemini socket error (${e.message}); retrying in ${waitSec}s...',
         );
-        await Future<void>.delayed(Duration(seconds: attempt));
+        await Future<void>.delayed(Duration(seconds: waitSec));
         continue;
       } on http.ClientException catch (e) {
         if (attempt == maxAttempts) rethrow;
+        final waitSec = attempt * 2;
         AppLogger.instance.warn(
           LogCategory.ai,
-          'Gemini connection interrupted (${e.message}); retrying in ${attempt}s...',
+          'Gemini connection interrupted (${e.message}); retrying in ${waitSec}s...',
         );
-        await Future<void>.delayed(Duration(seconds: attempt));
+        await Future<void>.delayed(Duration(seconds: waitSec));
         continue;
       } on TimeoutException {
         if (attempt == maxAttempts) rethrow;
+        final waitSec = attempt * 2;
         AppLogger.instance.warn(
           LogCategory.ai,
-          'Gemini request timed out; retrying in ${attempt}s...',
+          'Gemini request timed out; retrying in ${waitSec}s...',
         );
-        await Future<void>.delayed(Duration(seconds: attempt));
+        await Future<void>.delayed(Duration(seconds: waitSec));
         continue;
       }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../models/ai_provider.dart';
 import '../models/app_data.dart';
@@ -228,6 +229,18 @@ class TracklyController extends ChangeNotifier {
     await syncWithDrive(silent: true);
   }
 
+  static const _wakelockChannel = MethodChannel('trackly/wakelock');
+
+  Future<void> _setKeepScreenOn(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _wakelockChannel.invokeMethod<void>(
+        'setKeepScreenOn',
+        {'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
   /// Runs the rolling-window email scan + AI classification + Drive sync.
   Future<ScanTriggerResult> scanEmails({DateTime? firstTimeStartDate}) async {
     if (user == null) {
@@ -247,6 +260,7 @@ class TracklyController extends ChangeNotifier {
     statusMessage = null;
     scanProgress = const ScanProgress(message: 'Syncing Drive memory first...');
     notifyListeners();
+    await _setKeepScreenOn(true);
 
     try {
       final token = await _auth.getValidAccessToken();
@@ -308,12 +322,25 @@ class TracklyController extends ChangeNotifier {
       AppLogger.instance.warn(LogCategory.ai, e.message);
       errorMessage = e.message;
       return ScanTriggerResult.failed;
+    } on ScanInterruptedException catch (e) {
+      AppLogger.instance.error(LogCategory.gmail, 'scanEmails interrupted: ${e.cause}');
+      await syncWithDrive(silent: true);
+      if (e.newlyFingerprinted > 0 || e.jobsAdded > 0 || e.jobsUpdated > 0) {
+        statusMessage =
+            'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+            'Network paused with ~${e.remainingEmails} left — tap Scan again to finish.';
+      } else {
+        errorMessage =
+            'Network connection dropped during scan. Please check Wi-Fi/data and tap Scan again.';
+      }
+      return ScanTriggerResult.failed;
     } catch (e) {
       AppLogger.instance.error(LogCategory.gmail, 'scanEmails failed: $e');
       errorMessage = 'Scan error: ${e.toString().replaceFirst('Exception: ', '')}';
       await syncWithDrive(silent: true);
       return ScanTriggerResult.failed;
     } finally {
+      await _setKeepScreenOn(false);
       isScanning = false;
       scanProgress = null;
       notifyListeners();

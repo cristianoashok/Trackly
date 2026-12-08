@@ -50,6 +50,26 @@ class ScanResult {
   });
 }
 
+/// Thrown when a scan is interrupted mid-way after saving partial progress.
+class ScanInterruptedException implements Exception {
+  final Object cause;
+  final int newlyFingerprinted;
+  final int jobsAdded;
+  final int jobsUpdated;
+  final int remainingEmails;
+
+  const ScanInterruptedException({
+    required this.cause,
+    required this.newlyFingerprinted,
+    required this.jobsAdded,
+    required this.jobsUpdated,
+    required this.remainingEmails,
+  });
+
+  @override
+  String toString() => cause.toString();
+}
+
 /// Coordinates rolling-window Gmail queries, SHA-256 email fingerprinting,
 /// AI email classification, and smart job matching/updating.
 class JobScannerService {
@@ -140,7 +160,7 @@ class JobScannerService {
       ));
     }
 
-    const fetchBatchSize = 8;
+    const fetchBatchSize = 6;
     try {
       for (var start = 0; start < unprintedIds.length; start += fetchBatchSize) {
         final end = (start + fetchBatchSize > unprintedIds.length)
@@ -331,7 +351,15 @@ class JobScannerService {
           ),
         );
       }
-      rethrow;
+      if (e is AiConfigurationException) rethrow;
+      final remaining = unprintedIds.length - newlyFingerprinted;
+      throw ScanInterruptedException(
+        cause: e,
+        newlyFingerprinted: newlyFingerprinted,
+        jobsAdded: jobsAdded,
+        jobsUpdated: jobsUpdated,
+        remainingEmails: remaining < 0 ? 0 : remaining,
+      );
     }
 
     workingJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));

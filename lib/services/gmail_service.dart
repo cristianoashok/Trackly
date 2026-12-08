@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 
 /// Decoded email data fetched from Gmail API (read-only).
@@ -107,9 +109,24 @@ class GmailService {
       '/gmail/v1/users/me/messages/$messageId',
       {'format': 'full'},
     );
-    final response = await _client
-        .get(uri, headers: _headers(accessToken))
-        .timeout(const Duration(seconds: 20));
+    late http.Response response;
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        response = await _client
+            .get(uri, headers: _headers(accessToken))
+            .timeout(const Duration(seconds: 20));
+        break;
+      } on SocketException {
+        if (attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt));
+      } on http.ClientException {
+        if (attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt));
+      } on TimeoutException {
+        if (attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt));
+      }
+    }
     if (response.statusCode != 200) {
       throw Exception(
         'Failed to read email $messageId (${response.statusCode}): ${response.body}',
