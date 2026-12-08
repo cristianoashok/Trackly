@@ -40,14 +40,17 @@ class _ResumeObserver with WidgetsBindingObserver {
     }
   }
 
-  Future<void> waitUntilResumed({Duration timeout = const Duration(seconds: 6)}) {
+  Future<void> waitUntilResumed({Duration timeout = const Duration(seconds: 60)}) {
     final current = WidgetsBinding.instance.lifecycleState;
     if (current == null || current == AppLifecycleState.resumed) {
       return Future.value();
     }
+    debugPrint('[Trackly OAuth] Waiting for Trackly to return to foreground (state=$current)...');
     WidgetsBinding.instance.addObserver(this);
     return _completer.future
-        .timeout(timeout, onTimeout: () {})
+        .timeout(timeout, onTimeout: () {
+          debugPrint('[Trackly OAuth] Foreground wait timed out; attempting network call anyway.');
+        })
         .whenComplete(() => WidgetsBinding.instance.removeObserver(this));
   }
 }
@@ -73,7 +76,7 @@ Future<http.Response> _postTokenWithRetry(Map<String, String> body) async {
       if (attempt == maxAttempts) {
         throw Exception(
           'Could not reach Google to finish sign-in (${e.message}). '
-          'Please check Wi-Fi / mobile data and try again.',
+          'Check Wi-Fi / mobile data (and if a VPN or firewall is blocking Trackly) and try again.',
         );
       }
       await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
@@ -158,12 +161,24 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
           );
         }
       } else {
-        request.response.write(
-          '<html><body style="font-family:sans-serif;padding:40px">'
-          '<h2>Signed in to Trackly!</h2>'
-          '<p>You can close this browser tab and return to the Trackly app.</p>'
-          '</body></html>',
-        );
+        if (Platform.isAndroid) {
+          request.response.write(
+            '<html><head>'
+            '<meta http-equiv="refresh" content="0;url=trackly://oauth-callback">'
+            '</head><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Signed in to Trackly!</h2>'
+            '<p>Returning to Trackly...</p>'
+            '<p><a href="trackly://oauth-callback" style="font-size:18px">Tap here to return to Trackly</a></p>'
+            '</body></html>',
+          );
+        } else {
+          request.response.write(
+            '<html><body style="font-family:sans-serif;padding:40px">'
+            '<h2>Signed in to Trackly!</h2>'
+            '<p>You can close this browser tab and return to the Trackly app.</p>'
+            '</body></html>',
+          );
+        }
         await request.response.close();
         if (!completer.isCompleted) {
           completer.complete(code);
