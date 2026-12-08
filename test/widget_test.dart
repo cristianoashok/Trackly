@@ -4,6 +4,7 @@ import 'package:trackly/models/ai_provider.dart';
 import 'package:trackly/models/app_data.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
+import 'package:trackly/services/auth_service.dart';
 import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
@@ -15,6 +16,8 @@ class _InMemorySettingsService extends SettingsService {
   String _clientId = '';
   String _clientSecret = '';
   AiProviderType _provider = AiProviderType.gemini;
+  final Map<AiProviderType, String> _keys = {};
+  String _copilotEndpoint = '';
 
   @override
   Future<TracklyCloudData> loadCloudData() async => _cloudData;
@@ -28,6 +31,21 @@ class _InMemorySettingsService extends SettingsService {
   @override
   Future<void> saveSelectedAiProvider(AiProviderType provider) async =>
       _provider = provider;
+
+  @override
+  Future<String> loadApiKey(AiProviderType provider) async =>
+      _keys[provider] ?? '';
+
+  @override
+  Future<void> saveApiKey(AiProviderType provider, String key) async =>
+      _keys[provider] = key.trim();
+
+  @override
+  Future<String> loadCopilotEndpoint() async => _copilotEndpoint;
+
+  @override
+  Future<void> saveCopilotEndpoint(String endpoint) async =>
+      _copilotEndpoint = endpoint.trim();
 
   @override
   Future<String> loadGoogleClientId() async => _clientId;
@@ -125,6 +143,11 @@ void main() {
 
     expect(find.text('Trackly Settings'), findsOneWidget);
     expect(find.text('Google Account (Gmail + Drive Sync)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('AI Email Reader'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('AI Email Reader'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -185,5 +208,43 @@ void main() {
     expect(controller.googleClientId, '123.apps.googleusercontent.com');
     expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SettingsScreen hides credentials when signed in and round-trips setup code',
+      (WidgetTester tester) async {
+    final source = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..googleClientId = 'source.apps.googleusercontent.com'
+      ..googleClientSecret = 'GOCSPX-sourceSecret123'
+      ..selectedProvider = AiProviderType.gemini
+      ..apiKeys[AiProviderType.gemini] = 'AIza-source-gemini-key'
+      ..user = const GoogleUserProfile(
+        email: 'user@gmail.com',
+        name: 'Test User',
+      );
+
+    final setupCode = source.exportSetupCode();
+    expect(setupCode, startsWith('TRACKLY_SETUP_V1:'));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(controller: source),
+      ),
+    );
+
+    expect(find.text('1. Google Connected'), findsOneWidget);
+    expect(find.text('2. AI Reader Ready'), findsOneWidget);
+    expect(find.text('OAuth Credentials (Configured ✓)'), findsOneWidget);
+    expect(find.text('Google Gemini API Key Saved ✓ (tap to edit)'), findsOneWidget);
+    // Raw Save Client ID button is collapsed behind the Configured tile when signed in.
+    expect(find.text('Save Client ID'), findsNothing);
+
+    final target = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true;
+    final res = await target.importSetupCode(setupCode);
+    expect(res.importedAiKeys, isTrue);
+    expect(target.googleClientId, 'source.apps.googleusercontent.com');
+    expect(target.googleClientSecret, 'GOCSPX-sourceSecret123');
+    expect(target.activeApiKey, 'AIza-source-gemini-key');
   });
 }
