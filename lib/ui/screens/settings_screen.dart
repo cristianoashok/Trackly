@@ -124,6 +124,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  String? _validateClientSecretHint(String raw) {
+    final val = raw.trim();
+    if (val.isEmpty) return null;
+    if (val.startsWith('AIza')) {
+      return 'That looks like a Gemini API key — paste GOCSPX-... here instead.';
+    }
+    if (val.endsWith('.apps.googleusercontent.com')) {
+      return 'That looks like the Client ID — paste the Client Secret (GOCSPX-...) here.';
+    }
+    return null;
+  }
+
   Widget _buildFeedbackBanner({
     required String message,
     required bool isError,
@@ -219,19 +231,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: _clientIdController,
-              decoration: const InputDecoration(
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
                 labelText: 'Google OAuth Client ID (Desktop App)',
                 hintText: 'xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
+                errorText: _clientIdController.text.trim().isNotEmpty &&
+                        !_clientIdController.text
+                            .trim()
+                            .endsWith('.apps.googleusercontent.com')
+                    ? 'Client ID should end with .apps.googleusercontent.com'
+                    : null,
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _clientSecretController,
+              onChanged: (_) => setState(() {}),
               obscureText: _obscureSecret,
               decoration: InputDecoration(
-                labelText: 'Google OAuth Client Secret (if provided by Google Cloud)',
+                labelText: 'Google OAuth Client Secret (starts with GOCSPX-)',
                 border: const OutlineInputBorder(),
+                errorText: _validateClientSecretHint(_clientSecretController.text),
                 suffixIcon: IconButton(
                   icon: Icon(
                     _obscureSecret ? Icons.visibility : Icons.visibility_off,

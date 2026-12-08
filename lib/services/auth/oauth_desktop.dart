@@ -121,6 +121,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
     final launchMode = Platform.isAndroid
         ? LaunchMode.inAppBrowserView
         : LaunchMode.externalApplication;
+    debugPrint('[Trackly OAuth] Starting PKCE flow (mode=$launchMode, redirect=$redirectUri)');
     final launched = await launchUrl(authUri, mode: launchMode);
     if (!launched) {
       throw Exception('Could not open browser for Google Sign-In.');
@@ -175,6 +176,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       const Duration(minutes: 3),
       onTimeout: () => throw TimeoutException('Google Sign-In timed out.'),
     );
+    debugPrint('[Trackly OAuth] Received auth code from Google callback.');
 
     if (Platform.isAndroid) {
       try {
@@ -193,14 +195,24 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       tokenBody['client_secret'] = clientSecret;
     }
 
+    debugPrint('[Trackly OAuth] Exchanging auth code for token (hasSecret=${clientSecret != null && clientSecret.isNotEmpty})...');
     final tokenResponse = await _postTokenWithRetry(tokenBody);
+    debugPrint('[Trackly OAuth] Token endpoint status=${tokenResponse.statusCode}');
 
     final decoded = jsonDecode(tokenResponse.body) as Map<String, dynamic>;
     if (tokenResponse.statusCode != 200) {
+      final errCode = decoded['error'] as String?;
+      final errDesc = decoded['error_description'] as String?;
+      debugPrint('[Trackly OAuth] Token error=$errCode desc=$errDesc');
+      if (errCode == 'invalid_client') {
+        throw Exception(
+          'Google rejected your Client ID or Client Secret ($errDesc). '
+          'Double-check that your Client ID ends with .apps.googleusercontent.com '
+          'and your Client Secret starts with GOCSPX- from the same Desktop app credential.',
+        );
+      }
       throw Exception(
-        decoded['error_description'] ??
-            decoded['error'] ??
-            'Token exchange failed (${tokenResponse.statusCode}).',
+        errDesc ?? errCode ?? 'Token exchange failed (${tokenResponse.statusCode}).',
       );
     }
 

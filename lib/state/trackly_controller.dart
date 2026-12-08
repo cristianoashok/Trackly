@@ -128,6 +128,7 @@ class TracklyController extends ChangeNotifier {
       notifyListeners();
       await syncWithDrive(silent: false);
     } catch (e) {
+      debugPrint('[Trackly] signInWithGoogle error: $e');
       errorMessage = e.toString().replaceFirst('Exception: ', '');
       statusMessage = null;
     } finally {
