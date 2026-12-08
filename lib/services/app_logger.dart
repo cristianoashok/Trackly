@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 enum LogCategory {
@@ -113,8 +116,9 @@ class AppLogger extends ChangeNotifier {
     if (trimmed.isEmpty) return 'empty';
     final prefixLen = trimmed.length >= 7 ? 7 : trimmed.length;
     final prefix = trimmed.substring(0, prefixLen);
+    final hash4 = sha256.convert(utf8.encode(trimmed)).toString().substring(0, 4);
     final hasWhitespace = raw != trimmed;
-    return 'prefix="$prefix..." len=${trimmed.length}${hasWhitespace ? " (had_whitespace)" : ""}';
+    return 'prefix="$prefix..." len=${trimmed.length} sha4=$hash4${hasWhitespace ? " (had_whitespace)" : ""}';
   }
 
   /// Safely summarizes a Google Client ID (prefix + suffix + length).

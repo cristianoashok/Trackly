@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -140,6 +142,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return null;
   }
 
+  Future<void> _showImportGoogleJsonDialog(TracklyController ctrl) async {
+    final jsonController = TextEditingController();
+    String? parseError;
+
+    final imported = await showDialog<({String id, String secret})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Import Google OAuth JSON'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'In Google Cloud Console, click "Download JSON" on your Desktop OAuth client, '
+                  'open the file, and paste its full text below. This prevents typing mistakes.',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: jsonController,
+                  maxLines: 6,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    hintText: '{"installed":{"client_id":"...","client_secret":"..."}}',
+                    border: const OutlineInputBorder(),
+                    errorText: parseError,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  final decoded =
+                      jsonDecode(jsonController.text.trim()) as Map<String, dynamic>;
+                  final section = (decoded['installed'] ??
+                      decoded['web'] ??
+                      decoded) as Map<String, dynamic>;
+                  final id = (section['client_id'] as String? ?? '').trim();
+                  final secret =
+                      (section['client_secret'] as String? ?? '').trim();
+                  if (id.isEmpty) {
+                    setDialogState(
+                      () => parseError = 'Could not find "client_id" in JSON.',
+                    );
+                    return;
+                  }
+                  Navigator.of(ctx).pop((id: id, secret: secret));
+                } catch (_) {
+                  setDialogState(
+                    () => parseError =
+                        'Invalid JSON. Paste the full contents of client_secret_*.json.',
+                  );
+                }
+              },
+              child: const Text('Import & Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    jsonController.dispose();
+
+    if (imported != null) {
+      setState(() {
+        _clientIdController.text = imported.id;
+        _clientSecretController.text = imported.secret;
+      });
+      await ctrl.saveGoogleCredentials(
+        clientId: imported.id,
+        clientSecret: imported.secret,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Imported Client ID & Secret from Google JSON.'),
+          ),
+        );
+      }
+    }
+  }
+
   Widget _buildFeedbackBanner({
     required String message,
     required bool isError,
@@ -235,6 +329,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: _clientIdController,
+              autocorrect: false,
+              enableSuggestions: false,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: 'Google OAuth Client ID (Desktop App)',
@@ -251,6 +347,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _clientSecretController,
+              autocorrect: false,
+              enableSuggestions: false,
               onChanged: (_) => setState(() {}),
               obscureText: _obscureSecret,
               decoration: InputDecoration(
@@ -271,6 +369,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               spacing: 10,
               runSpacing: 10,
               children: [
+                OutlinedButton.icon(
+                  onPressed: () => _showImportGoogleJsonDialog(ctrl),
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: const Text('Import Google JSON'),
+                ),
                 OutlinedButton.icon(
                   onPressed: () async {
                     await ctrl.saveGoogleCredentials(
@@ -421,6 +524,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: _apiKeyController,
+                autocorrect: false,
+                enableSuggestions: false,
                 obscureText: _obscureApiKey,
                 decoration: InputDecoration(
                   labelText: '${selectedProvider.displayName} API Key',
