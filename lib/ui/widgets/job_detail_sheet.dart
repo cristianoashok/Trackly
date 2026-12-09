@@ -1,12 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
 import '../../state/trackly_controller.dart';
 import 'status_pill.dart';
 
 /// Modal details sheet showing timeline events, matched email subjects,
-/// manual status override, and personal notes for one [JobApplication].
+/// edit company/role, merge duplicate, status override, and personal notes.
 class JobDetailSheet extends StatefulWidget {
   final JobApplication job;
   final TracklyController controller;
@@ -36,224 +36,509 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
     super.dispose();
   }
 
+  Future<void> _showEditDialog(JobApplication liveJob) async {
+    final result = await showDialog<({String company, String role})>(
+      context: context,
+      builder: (_) => _EditJobDetailsDialog(
+        initialCompany: liveJob.company,
+        initialRole: liveJob.role,
+      ),
+    );
+    if (result == null || !mounted) return;
+    await widget.controller.updateJobDetails(
+      jobId: liveJob.id,
+      company: result.company,
+      role: result.role,
+    );
+  }
+
+  Future<void> _showMergeDialog(JobApplication liveJob) async {
+    final otherJobs = widget.controller.data.jobs
+        .where((j) => j.id != liveJob.id)
+        .toList();
+    if (otherJobs.isEmpty) return;
+
+    final duplicate = await showDialog<JobApplication>(
+      context: context,
+      builder: (_) => _MergeDuplicateDialog(
+        primaryJob: liveJob,
+        candidates: otherJobs,
+      ),
+    );
+    if (duplicate == null || !mounted) return;
+    await widget.controller.mergeJobs(
+      primaryJobId: liveJob.id,
+      duplicateJobId: duplicate.id,
+    );
+    if (!mounted) return;
+    final refreshed = widget.controller.data.jobs.firstWhere(
+      (j) => j.id == liveJob.id,
+      orElse: () => liveJob,
+    );
+    _notesController.text = refreshed.personalNotes;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final liveJob = widget.controller.data.jobs.firstWhere(
-      (j) => j.id == widget.job.id,
-      orElse: () => widget.job,
-    );
-    final dateFmt = DateFormat('MMM d, yyyy • h:mm a');
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        final liveJob = widget.controller.data.jobs.firstWhere(
+          (j) => j.id == widget.job.id,
+          orElse: () => widget.job,
+        );
+        final dateFmt = DateFormat('MMM d, yyyy • h:mm a');
+        final hasOtherJobs = widget.controller.data.jobs.length > 1;
 
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 16,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 16,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          liveJob.company,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          liveJob.role,
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                              ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  StatusPill(status: liveJob.status),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Update Status',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: JobStatus.values.map((status) {
-                  final isSelected = liveJob.status == status;
-                  return ChoiceChip(
-                    selected: isSelected,
-                    label: Text(status.label),
-                    avatar: Icon(status.icon, size: 16, color: status.color),
-                    onSelected: isSelected
-                        ? null
-                        : (_) async {
-                            await widget.controller.updateJobStatus(
-                              jobId: liveJob.id,
-                              newStatus: status,
-                            );
-                            if (mounted) setState(() {});
-                          },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                'Timeline',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              if (liveJob.timeline.isEmpty)
-                Text(
-                  'No timeline events recorded yet.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                )
-              else
-                ...liveJob.timeline.reversed.map(
-                  (event) => Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    elevation: 0,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.45),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(event.status.icon,
-                              size: 18, color: event.status.color),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      event.status.label,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        color: event.status.color,
-                                      ),
-                                    ),
-                                    Text(
-                                      dateFmt.format(event.date),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall,
-                                    ),
-                                  ],
-                                ),
-                                if (event.note.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(event.note),
-                                ],
-                                if (event.emailSubject != null &&
-                                    event.emailSubject!.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Email: ${event.emailSubject}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              liveJob.company,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              liveJob.role,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
                                   ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 16),
-              Text(
-                'Personal Notes',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _notesController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: 'Add recruiter name, salary range, interview prep notes...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  TextButton.icon(
-                    onPressed: () async {
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('Delete Job?'),
-                          content: Text(
-                              'Remove ${liveJob.company} (${liveJob.role}) from Trackly?'),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.of(ctx).pop(false),
-                              child: const Text('Cancel'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.of(ctx).pop(true),
-                              child: const Text('Delete'),
                             ),
                           ],
                         ),
-                      );
-                      if (confirmed == true) {
-                        await widget.controller.deleteJob(liveJob.id);
-                        if (context.mounted) Navigator.of(context).pop();
-                      }
-                    },
-                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                    label: const Text('Delete', style: TextStyle(color: Colors.red)),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit Company & Role',
+                        onPressed: () => _showEditDialog(liveJob),
+                        icon: const Icon(Icons.edit_outlined, size: 20),
+                      ),
+                      const SizedBox(width: 4),
+                      StatusPill(status: liveJob.status),
+                    ],
                   ),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      await widget.controller.updatePersonalNotes(
-                        jobId: liveJob.id,
-                        personalNotes: _notesController.text,
+                  const SizedBox(height: 16),
+                  Text(
+                    'Update Status',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: JobStatus.values.map((status) {
+                      final isSelected = liveJob.status == status;
+                      return ChoiceChip(
+                        selected: isSelected,
+                        label: Text(status.label),
+                        avatar: Icon(status.icon, size: 16, color: status.color),
+                        onSelected: isSelected
+                            ? null
+                            : (_) async {
+                                await widget.controller.updateJobStatus(
+                                  jobId: liveJob.id,
+                                  newStatus: status,
+                                );
+                              },
                       );
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                    icon: const Icon(Icons.save_rounded),
-                    label: const Text('Save Notes'),
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Timeline',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  if (liveJob.timeline.isEmpty)
+                    Text(
+                      'No timeline events recorded yet.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    )
+                  else
+                    ...liveJob.timeline.reversed.map(
+                      (event) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        elevation: 0,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(event.status.icon,
+                                  size: 18, color: event.status.color),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          event.status.label,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: event.status.color,
+                                          ),
+                                        ),
+                                        Flexible(
+                                          child: Text(
+                                            dateFmt.format(event.date),
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (event.note.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(event.note),
+                                    ],
+                                    if (event.emailSubject != null &&
+                                        event.emailSubject!.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Email: ${event.emailSubject}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Personal Notes',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _notesController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'Add recruiter name, salary range, interview prep notes...',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Delete Job?'),
+                              content: Text(
+                                'Remove ${liveJob.company} (${liveJob.role}) from Trackly?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            await widget.controller.deleteJob(liveJob.id);
+                            if (context.mounted) Navigator.of(context).pop();
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.delete_outline, color: Colors.red),
+                        label: const Text('Delete',
+                            style: TextStyle(color: Colors.red)),
+                      ),
+                      if (hasOtherJobs)
+                        OutlinedButton.icon(
+                          onPressed: () => _showMergeDialog(liveJob),
+                          icon: const Icon(Icons.merge_type_rounded, size: 18),
+                          label: const Text('Merge'),
+                        ),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await widget.controller.updatePersonalNotes(
+                            jobId: liveJob.id,
+                            personalNotes: _notesController.text,
+                          );
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                        icon: const Icon(Icons.save_rounded),
+                        label: const Text('Save Notes'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
+        );
+      },
+    );
+  }
+}
+
+class _EditJobDetailsDialog extends StatefulWidget {
+  final String initialCompany;
+  final String initialRole;
+
+  const _EditJobDetailsDialog({
+    required this.initialCompany,
+    required this.initialRole,
+  });
+
+  @override
+  State<_EditJobDetailsDialog> createState() => _EditJobDetailsDialogState();
+}
+
+class _EditJobDetailsDialogState extends State<_EditJobDetailsDialog> {
+  late final TextEditingController _companyController;
+  late final TextEditingController _roleController;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _companyController = TextEditingController(text: widget.initialCompany);
+    _roleController = TextEditingController(text: widget.initialRole);
+  }
+
+  @override
+  void dispose() {
+    _companyController.dispose();
+    _roleController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final company = _companyController.text.trim();
+    if (company.isEmpty) {
+      setState(() => _errorText = 'Company name cannot be empty.');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop((
+      company: company,
+      role: _roleController.text.trim(),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit Job Details'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _companyController,
+              decoration: InputDecoration(
+                labelText: 'Company',
+                border: const OutlineInputBorder(),
+                errorText: _errorText,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _roleController,
+              decoration: const InputDecoration(
+                labelText: 'Role / Position',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MergeDuplicateDialog extends StatefulWidget {
+  final JobApplication primaryJob;
+  final List<JobApplication> candidates;
+
+  const _MergeDuplicateDialog({
+    required this.primaryJob,
+    required this.candidates,
+  });
+
+  @override
+  State<_MergeDuplicateDialog> createState() => _MergeDuplicateDialogState();
+}
+
+class _MergeDuplicateDialogState extends State<_MergeDuplicateDialog> {
+  final _filterController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  static String _norm(String text) =>
+      text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  @override
+  Widget build(BuildContext context) {
+    final primaryNorm = _norm(widget.primaryJob.company);
+    final sorted = List<JobApplication>.from(widget.candidates)
+      ..sort((a, b) {
+        final aNorm = _norm(a.company);
+        final bNorm = _norm(b.company);
+        final aLikely = aNorm.isNotEmpty &&
+            (aNorm.contains(primaryNorm) || primaryNorm.contains(aNorm));
+        final bLikely = bNorm.isNotEmpty &&
+            (bNorm.contains(primaryNorm) || primaryNorm.contains(bNorm));
+        if (aLikely != bLikely) return aLikely ? -1 : 1;
+        return b.lastUpdated.compareTo(a.lastUpdated);
+      });
+
+    final visible = sorted.where((job) {
+      if (_query.trim().isEmpty) return true;
+      final q = _query.trim().toLowerCase();
+      return job.company.toLowerCase().contains(q) ||
+          job.role.toLowerCase().contains(q);
+    }).toList();
+
+    return AlertDialog(
+      title: Text('Merge into ${widget.primaryJob.company}'),
+      content: SizedBox(
+        width: 440,
+        height: 360,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Pick a duplicate entry to combine its timeline and status into this job:',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _filterController,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: const InputDecoration(
+                hintText: 'Filter jobs...',
+                prefixIcon: Icon(Icons.search_rounded),
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: visible.isEmpty
+                  ? const Center(child: Text('No matching jobs found.'))
+                  : ListView.separated(
+                      itemCount: visible.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, index) {
+                        final candidate = visible[index];
+                        return ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          title: Text(
+                            candidate.company,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            candidate.role,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: StatusPill(status: candidate.status),
+                          onTap: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            Navigator.of(context).pop(candidate);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+      ],
     );
   }
 }

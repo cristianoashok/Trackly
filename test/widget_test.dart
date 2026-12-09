@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:trackly/config/app_oauth_config.dart';
 import 'package:trackly/models/ai_provider.dart';
 import 'package:trackly/models/app_data.dart';
+import 'package:trackly/models/email_fingerprint.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
 import 'package:trackly/services/auth/oauth_desktop.dart';
@@ -16,6 +17,7 @@ import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
 import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
+import 'package:trackly/ui/widgets/job_detail_sheet.dart';
 
 class _InMemorySettingsService extends SettingsService {
   TracklyCloudData _cloudData = TracklyCloudData.empty();
@@ -304,5 +306,174 @@ void main() {
     expect(capturedFields?['refresh_token'], 'refresh-123');
     expect(capturedFields?.containsKey('client_secret'), isFalse);
     expect(result.accessToken, 'new-access-token');
+  });
+
+  testWidgets('HomeScreen sorts jobs cleanly on narrow phone width',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final now = DateTime(2026, 12, 8);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: '1',
+            company: 'Zebra Corp',
+            role: 'PM',
+            status: JobStatus.rejected,
+            appliedDate: DateTime(2026, 12, 1),
+            lastUpdated: now,
+            latestNote: 'Declined',
+          ),
+          JobApplication(
+            id: '2',
+            company: 'Acme Labs',
+            role: 'Analyst',
+            status: JobStatus.interview,
+            appliedDate: DateTime(2026, 12, 5),
+            lastUpdated: DateTime(2026, 12, 6),
+            latestNote: 'Interview invite',
+          ),
+        ],
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(controller: controller),
+      ),
+    );
+
+    // Default: Latest Update -> Zebra Corp first.
+    final zebraYDefault = tester.getTopLeft(find.text('Zebra Corp')).dy;
+    final acmeYDefault = tester.getTopLeft(find.text('Acme Labs')).dy;
+    expect(zebraYDefault, lessThan(acmeYDefault));
+
+    // Switch sort to Company A-Z -> Acme Labs first.
+    await tester.tap(find.byIcon(Icons.sort_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('Company A–Z'),
+        matching: find.byType(InkWell),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+
+    final acmeYSorted = tester.getTopLeft(find.text('Acme Labs')).dy;
+    final zebraYSorted = tester.getTopLeft(find.text('Zebra Corp')).dy;
+    expect(acmeYSorted, lessThan(zebraYSorted));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('JobDetailSheet edits company/role and merges duplicate cleanly with Drive tombstone',
+      (WidgetTester tester) async {
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: DateTime(2026, 12, 8),
+        fingerprints: {
+          'email_dup': EmailFingerprint(
+            messageId: 'email_dup',
+            contentHash: 'h_dup',
+            scannedAt: DateTime(2026, 12, 7),
+            outcome: FingerprintOutcome.processed,
+            matchedJobId: 'job_dup',
+          ),
+        },
+        jobs: [
+          JobApplication(
+            id: 'job_main',
+            company: 'BlackRock Inc',
+            role: 'General Role',
+            status: JobStatus.applied,
+            appliedDate: DateTime(2026, 11, 5),
+            lastUpdated: DateTime(2026, 11, 5),
+            latestNote: 'Application received',
+            timeline: [
+              JobTimelineEvent(
+                status: JobStatus.applied,
+                date: DateTime(2026, 11, 5),
+                note: 'Application received',
+                emailId: 'email_main',
+              ),
+            ],
+          ),
+          JobApplication(
+            id: 'job_dup',
+            company: 'BlackRock',
+            role: 'Associate, Product Manager',
+            status: JobStatus.rejected,
+            appliedDate: DateTime(2026, 11, 20),
+            lastUpdated: DateTime(2026, 11, 20),
+            latestNote: 'Moving forward with other candidates',
+            timeline: [
+              JobTimelineEvent(
+                status: JobStatus.rejected,
+                date: DateTime(2026, 11, 20),
+                note: 'Moving forward with other candidates',
+                emailId: 'email_dup',
+              ),
+            ],
+          ),
+        ],
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: JobDetailSheet(
+            job: controller.data.jobs.first,
+            controller: controller,
+          ),
+        ),
+      ),
+    );
+
+    // 1. Edit Company & Role.
+    await tester.tap(find.byTooltip('Edit Company & Role'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'BlackRock Inc'),
+      'BlackRock',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(controller.data.jobs.first.company, 'BlackRock');
+
+    // 2. Merge duplicate job into job_main.
+    await tester.scrollUntilVisible(
+      find.text('Merge'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Merge'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Associate, Product Manager'));
+    await tester.pumpAndSettle();
+
+    expect(controller.data.jobs.length, 1);
+    final merged = controller.data.jobs.single;
+    expect(merged.company, 'BlackRock');
+    expect(merged.role, 'Associate, Product Manager');
+    expect(merged.status, JobStatus.rejected);
+    expect(merged.timeline.length, 2);
+    expect(controller.data.fingerprints['email_dup']?.matchedJobId, 'job_main');
+    expect(controller.data.deletedJobIds, contains('job_dup'));
+
+    // Merging with an older remote Drive copy must keep job_dup deleted.
+    final staleRemote = TracklyCloudData(
+      updatedAt: DateTime(2026, 11, 25),
+      jobs: [merged.copyWith(id: 'job_dup')],
+    );
+    final synced = controller.data.mergeWith(staleRemote);
+    expect(synced.jobs.map((j) => j.id), ['job_main']);
   });
 }

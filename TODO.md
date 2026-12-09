@@ -3,9 +3,9 @@
 ## Completed
 - [x] **1-click Google Sign-In & hidden OAuth credentials** — Bundled OAuth support via `--dart-define-from-file=secrets/dart_defines.json` (plus Android Studio / VS Code run configs), zero OAuth fields in Settings, and write-only user-selected AI API keys.
 - [x] **Option B codebase & legal prep** — Public `/docs` pages (Homepage, Privacy Policy, Terms), in-app Privacy links, and Cloudflare OAuth token-broker template (`deploy/cloudflare_oauth_worker.js`).
+- [x] **Better job list controls & auto Drive sync** — Edit company/role, merge duplicate job cards safely across Drive sync (tombstones), sort options (Latest Update, Date Applied, Company A–Z, Active First), and automatic Google Drive sync on every email scan (plus swipe-down scan + Drive refresh).
 
 ## Up Next (Polish App First)
-- [ ] **Better job list controls** — Edit company name/role, merge duplicate job entries, sort options (newest update, date applied, A–Z, active first), and pull-to-refresh on the job list.
 - [ ] **Full accuracy review** — Check all 34+ scanned job applications to fine-tune any missed replies, statuses, or company-name edge cases.
 - [ ] **Auto-scan & UI polish** — Optional auto-scan on app open, smoother feedback, and narrow/desktop layout refinements.
 - [ ] **Wire additional AI providers** — Connect **ChatGPT (OpenAI)**, **Claude (Anthropic)**, and **Copilot (GitHub Models / Azure OpenAI)** alongside Google Gemini.

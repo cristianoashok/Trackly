@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../config/app_oauth_config.dart';
 import '../models/ai_provider.dart';
 import '../models/app_data.dart';
+import '../models/email_fingerprint.dart';
 import '../models/job_application.dart';
 import '../services/ai_classifier_service.dart';
 import '../services/app_logger.dart';
@@ -350,17 +351,28 @@ class TracklyController extends ChangeNotifier {
       data = result.updatedData;
       await _settings.saveCloudData(data);
 
-      final fileId = await _drive.uploadData(
-        accessToken: token,
-        data: data,
-        existingFileId: await _settings.loadDriveFileId(),
-      );
-      await _settings.saveDriveFileId(fileId);
-      lastSyncedAt = DateTime.now();
+      var syncedDrive = false;
+      try {
+        final fileId = await _drive.uploadData(
+          accessToken: token,
+          data: data,
+          existingFileId: await _settings.loadDriveFileId(),
+        );
+        await _settings.saveDriveFileId(fileId);
+        lastSyncedAt = DateTime.now();
+        syncedDrive = true;
+      } catch (driveError) {
+        AppLogger.instance.warn(
+          LogCategory.drive,
+          'Auto Drive sync after scan failed (kept local copy): $driveError',
+        );
+      }
 
-      statusMessage =
-          'Scan complete: ${result.jobsAdded} added, ${result.jobsUpdated} updated '
-          '• Skipped ${result.skippedFingerprinted} fingerprinted emails.';
+      statusMessage = syncedDrive
+          ? 'Scan & Drive sync complete: ${result.jobsAdded} added, ${result.jobsUpdated} updated '
+            '• Skipped ${result.skippedFingerprinted} fingerprinted.'
+          : 'Scan complete (${result.jobsAdded} added, ${result.jobsUpdated} updated). '
+            'Saved on device; Drive sync will retry next time.';
       return ScanTriggerResult.completed;
     } on AiConfigurationException catch (e) {
       AppLogger.instance.warn(LogCategory.ai, e.message);
@@ -481,10 +493,132 @@ class TracklyController extends ChangeNotifier {
     await syncWithDrive(silent: true);
   }
 
+  Future<void> updateJobDetails({
+    required String jobId,
+    required String company,
+    required String role,
+  }) async {
+    final cleanCompany = company.trim();
+    if (cleanCompany.isEmpty) return;
+    final cleanRole = role.trim().isEmpty ? 'General Role' : role.trim();
+    final now = DateTime.now();
+
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId) return job;
+      return job.copyWith(
+        company: cleanCompany,
+        role: cleanRole,
+        lastUpdated: now,
+      );
+    }).toList();
+
+    updatedJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = 'Updated $cleanCompany details.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> mergeJobs({
+    required String primaryJobId,
+    required String duplicateJobId,
+  }) async {
+    if (primaryJobId == duplicateJobId) return;
+    final primaryIdx = data.jobs.indexWhere((j) => j.id == primaryJobId);
+    final dupIdx = data.jobs.indexWhere((j) => j.id == duplicateJobId);
+    if (primaryIdx < 0 || dupIdx < 0) return;
+
+    final primary = data.jobs[primaryIdx];
+    final duplicate = data.jobs[dupIdx];
+    final now = DateTime.now();
+
+    // Combine timeline events and deduplicate by emailId/status+date+note.
+    final combinedTimeline = primary.mergeWith(duplicate).timeline;
+
+    // Pick highest status progression (or newer status on ties).
+    final winningStatus =
+        duplicate.status.progressionRank > primary.status.progressionRank
+            ? duplicate.status
+            : (primary.status.progressionRank > duplicate.status.progressionRank
+                ? primary.status
+                : (duplicate.lastUpdated.isAfter(primary.lastUpdated)
+                    ? duplicate.status
+                    : primary.status));
+
+    final newerSource =
+        duplicate.lastUpdated.isAfter(primary.lastUpdated) ? duplicate : primary;
+
+    final promotedRole =
+        (primary.role == 'General Role' || primary.role.isEmpty) &&
+                duplicate.role.isNotEmpty &&
+                duplicate.role != 'General Role'
+            ? duplicate.role
+            : primary.role;
+
+    final noteParts = <String>[
+      if (primary.personalNotes.trim().isNotEmpty) primary.personalNotes.trim(),
+      if (duplicate.personalNotes.trim().isNotEmpty &&
+          duplicate.personalNotes.trim() != primary.personalNotes.trim())
+        duplicate.personalNotes.trim(),
+    ];
+
+    final mergedJob = primary.copyWith(
+      role: promotedRole,
+      status: winningStatus,
+      appliedDate: primary.appliedDate.isBefore(duplicate.appliedDate)
+          ? primary.appliedDate
+          : duplicate.appliedDate,
+      lastUpdated: now,
+      latestNote: newerSource.latestNote.isNotEmpty
+          ? newerSource.latestNote
+          : primary.latestNote,
+      personalNotes: noteParts.join('\n\n'),
+      sourceThreadId: primary.sourceThreadId ?? duplicate.sourceThreadId,
+      lastEmailSubject: newerSource.lastEmailSubject ?? primary.lastEmailSubject,
+      timeline: combinedTimeline,
+    );
+
+    final updatedFingerprints = Map<String, EmailFingerprint>.from(
+      data.fingerprints,
+    );
+    updatedFingerprints.updateAll((_, fp) {
+      if (fp.matchedJobId != duplicate.id) return fp;
+      return EmailFingerprint(
+        messageId: fp.messageId,
+        contentHash: fp.contentHash,
+        scannedAt: fp.scannedAt,
+        outcome: fp.outcome,
+        matchedJobId: primary.id,
+      );
+    });
+
+    final updatedJobs = data.jobs
+        .where((j) => j.id != duplicate.id)
+        .map((j) => j.id == primary.id ? mergedJob : j)
+        .toList()
+      ..sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+
+    data = data.copyWith(
+      jobs: updatedJobs,
+      fingerprints: updatedFingerprints,
+      deletedJobIds: {...data.deletedJobIds, duplicate.id},
+      updatedAt: now,
+    );
+    await _settings.saveCloudData(data);
+    statusMessage = 'Merged duplicate into ${mergedJob.company}.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
   Future<void> deleteJob(String jobId) async {
     final now = DateTime.now();
     final updatedJobs = data.jobs.where((j) => j.id != jobId).toList();
-    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    data = data.copyWith(
+      jobs: updatedJobs,
+      deletedJobIds: {...data.deletedJobIds, jobId},
+      updatedAt: now,
+    );
     await _settings.saveCloudData(data);
     statusMessage = 'Removed job from tracker.';
     notifyListeners();

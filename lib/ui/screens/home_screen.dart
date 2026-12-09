@@ -9,8 +9,20 @@ import '../widgets/job_detail_sheet.dart';
 import '../widgets/status_pill.dart';
 import 'settings_screen.dart';
 
+enum JobSortOption {
+  latestUpdate('Latest Update', 'Latest'),
+  dateApplied('Date Applied', 'Applied'),
+  companyAZ('Company A–Z', 'A–Z'),
+  activeFirst('Active First', 'Active');
+
+  final String label;
+  final String shortLabel;
+
+  const JobSortOption(this.label, this.shortLabel);
+}
+
 /// Main Trackly dashboard showing job applications, status pills right next
-/// to each role, filter tabs, Google Drive sync status, and Scan Emails action.
+/// to each role, filter tabs, sort menu, Google Drive sync, and Scan action.
 class HomeScreen extends StatefulWidget {
   final TracklyController controller;
 
@@ -22,6 +34,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   JobStatus? _selectedFilter;
+  JobSortOption _sortOption = JobSortOption.latestUpdate;
   String _searchQuery = '';
   final _searchController = TextEditingController();
 
@@ -92,6 +105,40 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  int _activeSortWeight(JobStatus status) {
+    switch (status) {
+      case JobStatus.offer:
+        return 0;
+      case JobStatus.interview:
+        return 1;
+      case JobStatus.test:
+        return 2;
+      case JobStatus.applied:
+        return 3;
+      case JobStatus.rejected:
+        return 4;
+    }
+  }
+
+  void _sortJobs(List<JobApplication> jobs) {
+    jobs.sort((a, b) {
+      switch (_sortOption) {
+        case JobSortOption.latestUpdate:
+          return b.lastUpdated.compareTo(a.lastUpdated);
+        case JobSortOption.dateApplied:
+          final cmp = b.appliedDate.compareTo(a.appliedDate);
+          return cmp != 0 ? cmp : b.lastUpdated.compareTo(a.lastUpdated);
+        case JobSortOption.companyAZ:
+          final cmp = a.company.toLowerCase().compareTo(b.company.toLowerCase());
+          return cmp != 0 ? cmp : b.lastUpdated.compareTo(a.lastUpdated);
+        case JobSortOption.activeFirst:
+          final cmp =
+              _activeSortWeight(a.status).compareTo(_activeSortWeight(b.status));
+          return cmp != 0 ? cmp : b.lastUpdated.compareTo(a.lastUpdated);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -111,6 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
           }
           return true;
         }).toList();
+        _sortJobs(filteredJobs);
 
         return Scaffold(
           appBar: AppBar(
@@ -216,18 +264,31 @@ class _HomeScreenState extends State<HomeScreen> {
                         Expanded(
                           child: filteredJobs.isEmpty
                               ? _buildEmptyState(ctrl, allJobs.isNotEmpty)
-                              : ListView.separated(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    8,
-                                    16,
-                                    88,
+                              : RefreshIndicator(
+                                  onRefresh: () async {
+                                    if (ctrl.user == null) {
+                                      _openSettings();
+                                      return;
+                                    }
+                                    if (!ctrl.isScanning) {
+                                      await _handleScanEmails();
+                                    }
+                                  },
+                                  child: ListView.separated(
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      8,
+                                      16,
+                                      88,
+                                    ),
+                                    itemCount: filteredJobs.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: 8),
+                                    itemBuilder: (_, index) =>
+                                        _buildJobCard(filteredJobs[index]),
                                   ),
-                                  itemCount: filteredJobs.length,
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(height: 8),
-                                  itemBuilder: (_, index) =>
-                                      _buildJobCard(filteredJobs[index]),
                                 ),
                         ),
                       ],
@@ -325,26 +386,77 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
       child: Column(
         children: [
-          TextField(
-            controller: _searchController,
-            onChanged: (v) => setState(() => _searchQuery = v),
-            decoration: InputDecoration(
-              hintText: 'Search company, role, or update note...',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-              isDense: true,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search company, role, or update note...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              PopupMenuButton<JobSortOption>(
+                tooltip: 'Sort jobs (${_sortOption.label})',
+                initialValue: _sortOption,
+                onSelected: (opt) => setState(() => _sortOption = opt),
+                itemBuilder: (_) => JobSortOption.values
+                    .map(
+                      (opt) => CheckedPopupMenuItem<JobSortOption>(
+                        value: opt,
+                        checked: _sortOption == opt,
+                        child: Text(opt.label),
+                      ),
+                    )
+                    .toList(),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.sort_rounded, size: 20),
+                      if (_sortOption != JobSortOption.latestUpdate) ...[
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 70),
+                          child: Text(
+                            _sortOption.shortLabel,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           SingleChildScrollView(

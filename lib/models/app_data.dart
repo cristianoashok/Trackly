@@ -11,6 +11,7 @@ class TracklyCloudData {
   final DateTime updatedAt;
   final List<JobApplication> jobs;
   final Map<String, EmailFingerprint> fingerprints;
+  final Set<String> deletedJobIds;
 
   const TracklyCloudData({
     this.schemaVersion = currentSchemaVersion,
@@ -19,6 +20,7 @@ class TracklyCloudData {
     required this.updatedAt,
     this.jobs = const [],
     this.fingerprints = const {},
+    this.deletedJobIds = const {},
   });
 
   factory TracklyCloudData.empty() => TracklyCloudData(
@@ -33,6 +35,7 @@ class TracklyCloudData {
     DateTime? updatedAt,
     List<JobApplication>? jobs,
     Map<String, EmailFingerprint>? fingerprints,
+    Set<String>? deletedJobIds,
   }) {
     return TracklyCloudData(
       schemaVersion: schemaVersion,
@@ -43,6 +46,7 @@ class TracklyCloudData {
       updatedAt: updatedAt ?? this.updatedAt,
       jobs: jobs ?? this.jobs,
       fingerprints: fingerprints ?? this.fingerprints,
+      deletedJobIds: deletedJobIds ?? this.deletedJobIds,
     );
   }
 
@@ -68,13 +72,21 @@ class TracklyCloudData {
   }
 
   /// Merges local and remote (Google Drive) data cleanly so jobs and
-  /// email fingerprints created on Windows and Android never overwrite each other.
+  /// email fingerprints created on Windows and Android never overwrite each other,
+  /// while honoring deletions and duplicate merges via [deletedJobIds].
   TracklyCloudData mergeWith(TracklyCloudData other) {
+    final combinedDeletedIds = <String>{
+      ...deletedJobIds,
+      ...other.deletedJobIds,
+    };
+
     final mergedJobs = <String, JobApplication>{};
     for (final job in jobs) {
+      if (combinedDeletedIds.contains(job.id)) continue;
       mergedJobs[job.id] = job;
     }
     for (final job in other.jobs) {
+      if (combinedDeletedIds.contains(job.id)) continue;
       final existing = mergedJobs[job.id];
       mergedJobs[job.id] = existing == null ? job : existing.mergeWith(job);
     }
@@ -106,6 +118,7 @@ class TracklyCloudData {
       updatedAt: updatedAt.isAfter(other.updatedAt) ? updatedAt : other.updatedAt,
       jobs: sortedJobs,
       fingerprints: mergedFingerprints,
+      deletedJobIds: combinedDeletedIds,
     );
   }
 
@@ -119,12 +132,14 @@ class TracklyCloudData {
         'jobs': jobs.map((j) => j.toJson()).toList(),
         'fingerprints':
             fingerprints.map((key, value) => MapEntry(key, value.toJson())),
+        if (deletedJobIds.isNotEmpty) 'deletedJobIds': deletedJobIds.toList(),
       };
 
   factory TracklyCloudData.fromJson(Map<String, dynamic> json) {
     final rawJobs = json['jobs'] as List<dynamic>? ?? const [];
     final rawFingerprints =
         json['fingerprints'] as Map<String, dynamic>? ?? const {};
+    final rawDeletedIds = json['deletedJobIds'] as List<dynamic>? ?? const [];
 
     final parsedFingerprints = <String, EmailFingerprint>{};
     rawFingerprints.forEach((key, value) {
@@ -147,6 +162,7 @@ class TracklyCloudData {
           .map(JobApplication.fromJson)
           .toList(),
       fingerprints: parsedFingerprints,
+      deletedJobIds: rawDeletedIds.whereType<String>().toSet(),
     );
   }
 }
