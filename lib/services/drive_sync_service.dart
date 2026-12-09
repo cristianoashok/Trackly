@@ -181,4 +181,45 @@ class DriveSyncService {
     );
     return (fileId: fileId, merged: merged);
   }
+
+  /// Deletes Trackly's saved `trackly_data.json` file from Google Drive.
+  /// Returns `true` if a file was deleted, `false` if none existed.
+  Future<bool> deleteDriveDataFile({
+    required String accessToken,
+    String? cachedFileId,
+  }) async {
+    var fileId = cachedFileId ?? await findDataFileId(accessToken);
+    if (fileId == null) return false;
+
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId');
+    var response =
+        await _client.delete(uri, headers: _authHeaders(accessToken));
+
+    if (response.statusCode == 404 && cachedFileId != null) {
+      fileId = await findDataFileId(accessToken);
+      if (fileId == null) return false;
+      final retryUri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId');
+      response =
+          await _client.delete(retryUri, headers: _authHeaders(accessToken));
+    }
+
+    if (response.statusCode == 404) {
+      return false;
+    }
+    if (response.statusCode != 200 && response.statusCode != 204) {
+      AppLogger.instance.error(
+        LogCategory.drive,
+        'Drive delete failed (${response.statusCode}): ${response.body}',
+      );
+      throw Exception(
+        'Google Drive delete failed (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    AppLogger.instance.info(
+      LogCategory.drive,
+      'Deleted Trackly backup from Google Drive (fileId=$fileId).',
+    );
+    return true;
+  }
 }

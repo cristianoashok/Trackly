@@ -12,6 +12,8 @@ import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
 import 'package:trackly/services/auth/oauth_desktop.dart';
 import 'package:trackly/services/auth_service.dart';
+import 'package:trackly/services/company_info_service.dart';
+import 'package:trackly/services/drive_sync_service.dart';
 import 'package:trackly/services/job_scanner_service.dart';
 import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
@@ -289,12 +291,27 @@ void main() {
     expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
 
     // Replace starts blank (never pre-fills the old secret).
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Replace')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Replace'));
     await tester.pumpAndSettle();
     expect(find.text('Save API Key'), findsOneWidget);
     expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
 
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Cancel')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Remove')),
+      alignment: 0.5,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
@@ -541,6 +558,11 @@ void main() {
       ),
     );
 
+    // Front card omits brief note, top summary box, and swipe-down RefreshIndicator.
+    expect(find.text('Moving forward with other candidates'), findsNothing);
+    expect(find.byType(RefreshIndicator), findsNothing);
+    expect(find.textContaining('In Progress'), findsNothing);
+
     // 1. Scan turns into Stop when scanning.
     controller.isScanning = true;
     controller.scanProgress = const ScanProgress(message: 'Scanning...');
@@ -696,5 +718,195 @@ void main() {
 
     expect(controller.data.trashedJobs, isEmpty);
     expect(controller.data.deletedJobIds, contains('j1'));
+  });
+
+  testWidgets('JobDetailSheet shows simple company info, share price, profit, and Status dropdown',
+      (WidgetTester tester) async {
+    CompanyInfoService.clearCache();
+    final mockInfoHttp = MockClient((request) async {
+      final url = request.url.toString();
+      if (url.contains('en.wikipedia.org/w/api.php')) {
+        return http.Response(
+          jsonEncode({
+            'query': {
+              'search': [
+                {'title': 'BlackRock'}
+              ],
+            },
+          }),
+          200,
+        );
+      }
+      if (url.contains('en.wikipedia.org/api/rest_v1/page/summary/')) {
+        return http.Response(
+          jsonEncode({
+            'description': 'American multinational investment company',
+            'wikibase_item': 'Q219635',
+            'extract':
+                'BlackRock is a large investment company that manages money for people and institutions.',
+          }),
+          200,
+        );
+      }
+      if (url.contains('www.wikidata.org/w/api.php') &&
+          url.contains('ids=Q219635')) {
+        return http.Response(
+          jsonEncode({
+            'entities': {
+              'Q219635': {
+                'descriptions': {'en': {'value': 'investment company'}},
+                'claims': {
+                  'P571': [
+                    {
+                      'mainsnak': {
+                        'datavalue': {
+                          'value': {'time': '+1988-01-01T00:00:00Z'}
+                        }
+                      }
+                    }
+                  ],
+                  'P1128': [
+                    {
+                      'mainsnak': {
+                        'datavalue': {
+                          'value': {'amount': '+21000'}
+                        }
+                      }
+                    }
+                  ],
+                  'P2139': [
+                    {
+                      'mainsnak': {
+                        'datavalue': {
+                          'value': {'amount': '+20400000000'}
+                        }
+                      },
+                      'qualifiers': {
+                        'P585': [
+                          {
+                            'datavalue': {
+                              'value': {'time': '+2024-01-01T00:00:00Z'}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  'P2295': [
+                    {
+                      'mainsnak': {
+                        'datavalue': {
+                          'value': {'amount': '+6400000000'}
+                        }
+                      },
+                      'qualifiers': {
+                        'P585': [
+                          {
+                            'datavalue': {
+                              'value': {'time': '+2024-01-01T00:00:00Z'}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  'P414': [
+                    {
+                      'qualifiers': {
+                        'P249': [
+                          {
+                            'datavalue': {'value': 'BLK'}
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                },
+              },
+            },
+          }),
+          200,
+        );
+      }
+      if (url.contains('query1.finance.yahoo.com')) {
+        return http.Response(
+          jsonEncode({
+            'chart': {
+              'result': [
+                {
+                  'meta': {'regularMarketPrice': 950.0, 'currency': 'USD'}
+                }
+              ]
+            }
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+
+    final now = DateTime(2026, 12, 8);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'br_1',
+            company: 'BlackRock',
+            role: 'Associate, Product Manager',
+            status: JobStatus.applied,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Applied',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: JobDetailSheet(
+            job: controller.data.jobs.first,
+            controller: controller,
+            companyInfoService: CompanyInfoService(client: mockInfoHttp),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('About BlackRock'), findsOneWidget);
+    expect(find.textContaining('investment company that manages money'), findsOneWidget);
+    expect(find.textContaining('BLK • \$950.00 USD', findRichText: true), findsOneWidget);
+    expect(find.textContaining('\$6.4B (2024)', findRichText: true), findsOneWidget);
+
+    // Update status via Dropdown.
+    await tester.tap(find.byType(DropdownButtonFormField<JobStatus>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Interview').last);
+    await tester.pumpAndSettle();
+    expect(controller.data.jobs.single.status, JobStatus.interview);
+  });
+
+  test('DriveSyncService.deleteDriveDataFile deletes trackly_data.json from Drive', () async {
+    var deletedCalled = false;
+    final mockClient = MockClient((request) async {
+      if (request.method == 'DELETE' &&
+          request.url.path == '/drive/v3/files/file_123') {
+        deletedCalled = true;
+        return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final drive = DriveSyncService(client: mockClient);
+    final deleted = await drive.deleteDriveDataFile(
+      accessToken: 'tok',
+      cachedFileId: 'file_123',
+    );
+    expect(deleted, isTrue);
+    expect(deletedCalled, isTrue);
   });
 }

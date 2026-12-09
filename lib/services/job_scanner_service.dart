@@ -314,6 +314,10 @@ class JobScannerService {
                 latestNote: result.summary.isNotEmpty
                     ? result.summary
                     : 'Status: ${result.status.label}',
+                companyDomain: JobApplication.inferCompanyDomain(
+                  result.company,
+                  emailFrom: email.from,
+                ),
                 sourceThreadId: email.threadId,
                 lastEmailSubject: email.subject,
                 timeline: [
@@ -467,6 +471,11 @@ class JobScannerService {
       latestNote: isNewerEmail && classification.summary.isNotEmpty
           ? classification.summary
           : existing.latestNote,
+      companyDomain: existing.companyDomain ??
+          JobApplication.inferCompanyDomain(
+            existing.company,
+            emailFrom: email.from,
+          ),
       sourceThreadId: existing.sourceThreadId ?? email.threadId,
       lastEmailSubject:
           isNewerEmail ? email.subject : existing.lastEmailSubject,

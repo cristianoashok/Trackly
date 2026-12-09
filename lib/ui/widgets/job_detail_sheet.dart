@@ -2,19 +2,23 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
+import '../../services/company_info_service.dart';
 import '../../state/trackly_controller.dart';
+import 'company_logo_avatar.dart';
 import 'status_pill.dart';
 
-/// Modal details sheet showing timeline events, matched email subjects,
-/// edit company/role, merge duplicate, status override, and personal notes.
+/// Modal details sheet showing company background, status dropdown, timeline
+/// events (with matched email lines), edit/merge actions, and personal notes.
 class JobDetailSheet extends StatefulWidget {
   final JobApplication job;
   final TracklyController controller;
+  final CompanyInfoService? companyInfoService;
 
   const JobDetailSheet({
     super.key,
     required this.job,
     required this.controller,
+    this.companyInfoService,
   });
 
   @override
@@ -23,11 +27,17 @@ class JobDetailSheet extends StatefulWidget {
 
 class _JobDetailSheetState extends State<JobDetailSheet> {
   late TextEditingController _notesController;
+  late CompanyInfoService _companyService;
+  late Future<CompanyProfile?> _companyFuture;
+  String _loadedCompanyName = '';
 
   @override
   void initState() {
     super.initState();
     _notesController = TextEditingController(text: widget.job.personalNotes);
+    _companyService = widget.companyInfoService ?? CompanyInfoService();
+    _loadedCompanyName = widget.job.company;
+    _companyFuture = _companyService.fetchCompanyProfile(_loadedCompanyName);
   }
 
   @override
@@ -43,6 +53,163 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
       jobId: liveJob.id,
       company: result.company,
       role: result.role,
+    );
+    if (result.company != _loadedCompanyName && mounted) {
+      setState(() {
+        _loadedCompanyName = result.company;
+        _companyFuture = _companyService.fetchCompanyProfile(result.company);
+      });
+    }
+  }
+
+  Widget _buildAboutCompanyCard(String companyName) {
+    return FutureBuilder<CompanyProfile?>(
+      future: _companyFuture,
+      builder: (context, snapshot) {
+        final profile = snapshot.data;
+        return Card(
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          color: Theme.of(context)
+              .colorScheme
+              .surfaceContainerHighest
+              .withValues(alpha: 0.45),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.business_rounded,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'About $companyName',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    if (profile?.ticker != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.green.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          profile!.ticker!,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.green.shade800,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (snapshot.connectionState == ConnectionState.waiting)
+                  const Row(
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Looking up simple company overview...',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ],
+                  )
+                else if (profile == null)
+                  Text(
+                    'Public overview and stock numbers aren\'t listed for $companyName yet.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  )
+                else ...[
+                  Text(
+                    profile.simpleDescription,
+                    style: const TextStyle(fontSize: 13.5, height: 1.4),
+                  ),
+                  if (profile.hasFacts) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (profile.industry != null)
+                          _factPill('What they do', profile.industry!),
+                        if (profile.headquarters != null)
+                          _factPill('HQ', profile.headquarters!),
+                        if (profile.founded != null)
+                          _factPill('Founded', profile.founded!),
+                        if (profile.employees != null)
+                          _factPill('Size', '${profile.employees!} staff'),
+                        if (profile.sharePrice != null)
+                          _factPill('Share Price', profile.sharePrice!),
+                        if (profile.revenue != null)
+                          _factPill('Revenue', profile.revenue!),
+                        if (profile.netIncome != null)
+                          _factPill('Last Profit', profile.netIncome!),
+                      ],
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _factPill(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant,
+        ),
+      ),
+      child: RichText(
+        text: TextSpan(
+          style: Theme.of(context).textTheme.bodySmall,
+          children: [
+            TextSpan(
+              text: '$label: ',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            TextSpan(
+              text: value,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -91,8 +258,15 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
+                      CompanyLogoAvatar(
+                        company: liveJob.company,
+                        domain: liveJob.companyDomain,
+                        accentColor: liveJob.status.color,
+                        size: 44,
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,7 +275,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                               liveJob.company,
                               style: Theme.of(context)
                                   .textTheme
-                                  .headlineSmall
+                                  .titleLarge
                                   ?.copyWith(fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 2),
@@ -109,7 +283,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                               liveJob.role,
                               style: Theme.of(context)
                                   .textTheme
-                                  .titleMedium
+                                  .bodyMedium
                                   ?.copyWith(
                                     color: Theme.of(context)
                                         .colorScheme
@@ -129,7 +303,8 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                           liveJob.isPriority
                               ? Icons.star_rounded
                               : Icons.star_outline_rounded,
-                          color: liveJob.isPriority ? Colors.amber.shade700 : null,
+                          color:
+                              liveJob.isPriority ? Colors.amber.shade700 : null,
                         ),
                       ),
                       IconButton(
@@ -137,45 +312,48 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                         onPressed: () => _showEditDialog(liveJob),
                         icon: const Icon(Icons.edit_outlined, size: 20),
                       ),
-                      const SizedBox(width: 4),
-                      StatusPill(status: liveJob.status),
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    'Update Status',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      return Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.start,
-                        children: JobStatus.values.map((status) {
-                          final isSelected = liveJob.status == status;
-                          return ChoiceChip(
-                            selected: isSelected,
-                            label: Text(status.label),
-                            avatar: Icon(
-                              status.icon,
-                              size: 16,
-                              color: status.color,
+                  DropdownButtonFormField<JobStatus>(
+                    key: ValueKey(liveJob.status),
+                    initialValue: liveJob.status,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Update Status',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: JobStatus.values.map((status) {
+                      return DropdownMenuItem<JobStatus>(
+                        value: status,
+                        child: Row(
+                          children: [
+                            Icon(status.icon, size: 18, color: status.color),
+                            const SizedBox(width: 10),
+                            Text(
+                              status.label,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: status.color,
+                              ),
                             ),
-                            onSelected: isSelected
-                                ? null
-                                : (_) async {
-                                    await widget.controller.updateJobStatus(
-                                      jobId: liveJob.id,
-                                      newStatus: status,
-                                    );
-                                  },
-                          );
-                        }).toList(),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (newStatus) async {
+                      if (newStatus == null || newStatus == liveJob.status) {
+                        return;
+                      }
+                      await widget.controller.updateJobStatus(
+                        jobId: liveJob.id,
+                        newStatus: newStatus,
                       );
                     },
                   ),
+                  const SizedBox(height: 16),
+                  _buildAboutCompanyCard(liveJob.company),
                   const SizedBox(height: 20),
                   Text(
                     'Timeline',

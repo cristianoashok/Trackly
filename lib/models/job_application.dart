@@ -141,6 +141,7 @@ class JobApplication {
   final String personalNotes;
   final bool isPriority;
   final DateTime? deletedAt;
+  final String? companyDomain;
   final String? sourceThreadId;
   final String? lastEmailSubject;
   final List<JobTimelineEvent> timeline;
@@ -156,6 +157,7 @@ class JobApplication {
     this.personalNotes = '',
     this.isPriority = false,
     this.deletedAt,
+    this.companyDomain,
     this.sourceThreadId,
     this.lastEmailSubject,
     this.timeline = const [],
@@ -173,6 +175,7 @@ class JobApplication {
     bool? isPriority,
     DateTime? deletedAt,
     bool clearDeletedAt = false,
+    String? companyDomain,
     String? sourceThreadId,
     String? lastEmailSubject,
     List<JobTimelineEvent>? timeline,
@@ -188,6 +191,7 @@ class JobApplication {
       personalNotes: personalNotes ?? this.personalNotes,
       isPriority: isPriority ?? this.isPriority,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+      companyDomain: companyDomain ?? this.companyDomain,
       sourceThreadId: sourceThreadId ?? this.sourceThreadId,
       lastEmailSubject: lastEmailSubject ?? this.lastEmailSubject,
       timeline: timeline ?? this.timeline,
@@ -218,9 +222,72 @@ class JobApplication {
           ? newer.personalNotes
           : older.personalNotes,
       isPriority: isPriority || other.isPriority,
+      companyDomain: newer.companyDomain ?? older.companyDomain,
       sourceThreadId: newer.sourceThreadId ?? older.sourceThreadId,
       timeline: sortedTimeline,
     );
+  }
+
+  /// Derives a likely official website domain for logo lookup from a sender
+  /// email address or clean company name.
+  static String? inferCompanyDomain(String company, {String? emailFrom}) {
+    const genericHosts = {
+      'gmail.com',
+      'yahoo.com',
+      'outlook.com',
+      'hotmail.com',
+      'myworkday.com',
+      'workday.com',
+      'greenhouse.io',
+      'greenhouse-mail.io',
+      'lever.co',
+      'hire.lever.co',
+      'icims.com',
+      'smartrecruiters.com',
+      'ashbyhq.com',
+      'taleo.net',
+      'bamboohr.com',
+      'linkedin.com',
+      'indeed.com',
+      'workablemail.com',
+      'jobvite.com',
+      'successfactors.com',
+    };
+
+    if (emailFrom != null && emailFrom.isNotEmpty) {
+      final addrMatch =
+          RegExp(r'([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})')
+              .firstMatch(emailFrom);
+      if (addrMatch != null) {
+        final local = addrMatch.group(1)!.toLowerCase();
+        var host = addrMatch.group(2)!.toLowerCase();
+        if (host.startsWith('mail.') || host.startsWith('careers.')) {
+          host = host.substring(host.indexOf('.') + 1);
+        }
+        final isGeneric = genericHosts.any(
+          (g) => host == g || host.endsWith('.$g'),
+        );
+        if (!isGeneric) return host;
+        if (host.contains('myworkday') &&
+            local.length >= 2 &&
+            RegExp(r'^[a-z0-9]+$').hasMatch(local)) {
+          return '$local.com';
+        }
+      }
+    }
+
+    final cleaned = company
+        .toLowerCase()
+        .replaceAll(
+          RegExp(
+            r'\b(inc|llc|ltd|corp|corporation|group|holdings|technologies|technology|solutions|co)\b\.?',
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'[^a-z0-9]'), '')
+        .trim();
+    if (cleaned.length < 2) return null;
+    return '$cleaned.com';
   }
 
   Map<String, dynamic> toJson() => {
@@ -234,6 +301,8 @@ class JobApplication {
         'personalNotes': personalNotes,
         if (isPriority) 'isPriority': true,
         if (deletedAt != null) 'deletedAt': deletedAt!.toUtc().toIso8601String(),
+        if (companyDomain != null && companyDomain!.isNotEmpty)
+          'companyDomain': companyDomain,
         if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
         if (lastEmailSubject != null) 'lastEmailSubject': lastEmailSubject,
         'timeline': timeline.map((e) => e.toJson()).toList(),
@@ -257,6 +326,7 @@ class JobApplication {
       isPriority: json['isPriority'] == true,
       deletedAt:
           DateTime.tryParse(json['deletedAt'] as String? ?? '')?.toLocal(),
+      companyDomain: json['companyDomain'] as String?,
       sourceThreadId: json['sourceThreadId'] as String?,
       lastEmailSubject: json['lastEmailSubject'] as String?,
       timeline: rawTimeline

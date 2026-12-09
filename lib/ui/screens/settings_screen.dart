@@ -156,6 +156,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _confirmRemoveDriveData(TracklyController ctrl) async {
+    var alsoClearLocal = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Remove Saved Drive Data?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This permanently deletes Trackly\'s synced backup file '
+                '(trackly_data.json) from your Google Drive.',
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text(
+                  'Also clear jobs & scan memory on this device',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                value: alsoClearLocal,
+                onChanged: (v) =>
+                    setDialogState(() => alsoClearLocal = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Remove from Drive'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true) {
+      await ctrl.removeSavedDriveData(clearLocalCopy: alsoClearLocal);
+    }
+  }
+
   Widget _buildSetupChecklistCard(TracklyController ctrl) {
     final googleDone = ctrl.user != null;
     final aiDone = !ctrl.selectedProvider.requiresApiKey ||
@@ -310,6 +361,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Sign Out'),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed:
+                    ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
+                icon: const Icon(Icons.cloud_off_outlined, color: Colors.red),
+                label: const Text(
+                  'Remove Saved Drive Data',
+                  style: TextStyle(color: Colors.red),
                 ),
               ),
             ] else if (hasOAuth) ...[

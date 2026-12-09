@@ -3,11 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
 import '../../state/trackly_controller.dart';
+import '../widgets/company_logo_avatar.dart';
 import '../widgets/first_scan_dialog.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/status_pill.dart';
 import 'settings_screen.dart';
-import 'trash_bin_screen.dart';
 
 enum JobSortOption {
   latestUpdate('Latest Update', 'Latest'),
@@ -76,14 +76,6 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(controller: widget.controller),
-      ),
-    );
-  }
-
-  void _openTrashBin() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => TrashBinScreen(controller: widget.controller),
       ),
     );
   }
@@ -448,36 +440,22 @@ class _HomeScreenState extends State<HomeScreen> {
                             isError: false,
                             onDismiss: ctrl.clearMessages,
                           ),
-                        if (allJobs.isNotEmpty) _buildPipelineSummary(ctrl),
                         _buildSearchAndFilters(allJobs),
                         Expanded(
                           child: filteredJobs.isEmpty
                               ? _buildEmptyState(ctrl, allJobs.isNotEmpty)
-                              : RefreshIndicator(
-                                  onRefresh: () async {
-                                    if (ctrl.user == null) {
-                                      _openSettings();
-                                      return;
-                                    }
-                                    if (!ctrl.isScanning) {
-                                      await _handleScanEmails();
-                                    }
-                                  },
-                                  child: ListView.separated(
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      6,
-                                      16,
-                                      24,
-                                    ),
-                                    itemCount: filteredJobs.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (_, index) =>
-                                        _buildJobCard(filteredJobs[index]),
+                              : ListView.separated(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    6,
+                                    16,
+                                    24,
                                   ),
+                                  itemCount: filteredJobs.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 10),
+                                  itemBuilder: (_, index) =>
+                                      _buildJobCard(filteredJobs[index]),
                                 ),
                         ),
                       ],
@@ -486,124 +464,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
         );
       },
-    );
-  }
-
-  Widget _buildPipelineSummary(TracklyController ctrl) {
-    final jobs = ctrl.data.jobs;
-    final activeCount = jobs
-        .where((j) =>
-            j.status == JobStatus.test ||
-            j.status == JobStatus.interview ||
-            j.status == JobStatus.offer)
-        .length;
-    final priorityCount = jobs.where((j) => j.isPriority).length;
-    final priorityRejected = jobs
-        .where((j) => j.isPriority && j.status == JobStatus.rejected)
-        .length;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: Theme.of(context)
-              .colorScheme
-              .surfaceContainerHighest
-              .withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _summaryStat(
-              icon: Icons.work_outline_rounded,
-              label: '${jobs.length} Total',
-            ),
-            _summaryStat(
-              icon: Icons.trending_up_rounded,
-              label: '$activeCount In Progress',
-              color: Colors.purple,
-            ),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => setState(() {
-                _priorityOnly = !_priorityOnly;
-                _selectedFilter = null;
-              }),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: _summaryStat(
-                  icon: Icons.star_rounded,
-                  label: priorityRejected > 0
-                      ? '$priorityCount Priority ($priorityRejected rejected)'
-                      : '$priorityCount Priority',
-                  color: priorityRejected > 0
-                      ? Colors.red.shade600
-                      : Colors.amber.shade700,
-                ),
-              ),
-            ),
-            if (ctrl.autoScanEnabled)
-              _summaryStat(
-                icon: Icons.schedule_rounded,
-                label: 'Auto ${ctrl.autoScanIntervalMinutes}m',
-                color: Colors.green.shade700,
-              )
-            else if (ctrl.isSyncing)
-              _summaryStat(
-                icon: Icons.cloud_sync_outlined,
-                label: 'Syncing Drive...',
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            if (ctrl.data.trashedJobs.isNotEmpty)
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: _openTrashBin,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 2,
-                  ),
-                  child: _summaryStat(
-                    icon: Icons.delete_outline_rounded,
-                    label: 'Bin (${ctrl.data.trashedJobs.length})',
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _summaryStat({
-    required IconData icon,
-    required String label,
-    Color? color,
-  }) {
-    final effectiveColor =
-        color ?? Theme.of(context).colorScheme.onSurfaceVariant;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 15, color: effectiveColor),
-        const SizedBox(width: 4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: effectiveColor,
-          ),
-        ),
-      ],
     );
   }
 
@@ -816,8 +676,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildJobCard(JobApplication job) {
     final dateText = DateFormat('MMM d').format(job.lastUpdated);
-    final initial =
-        job.company.trim().isNotEmpty ? job.company.trim()[0].toUpperCase() : '?';
     final isPriorityRejected =
         job.isPriority && job.status == JobStatus.rejected;
     final borderColor = isPriorityRejected
@@ -828,9 +686,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Card(
       elevation: 0,
-      color: job.isPriority
-          ? Colors.amber.withValues(alpha: 0.04)
-          : null,
+      color: job.isPriority ? Colors.amber.withValues(alpha: 0.04) : null,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
@@ -844,131 +700,70 @@ class _HomeScreenState extends State<HomeScreen> {
         onLongPress: () => _showJobActionPopup(job),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: job.status.color.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      initial,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: job.status.color,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              CompanyLogoAvatar(
+                company: job.company,
+                domain: job.companyDomain,
+                accentColor: job.status.color,
+                size: 44,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                job.company,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                        Flexible(
+                          child: Text(
+                            job.company,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
                             ),
-                            if (job.isPriority) ...[
-                              const SizedBox(width: 5),
-                              Icon(
-                                Icons.star_rounded,
-                                size: 16,
-                                color: Colors.amber.shade700,
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          job.role,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
+                        if (job.isPriority) ...[
+                          const SizedBox(width: 5),
+                          Icon(
+                            Icons.star_rounded,
+                            size: 16,
+                            color: Colors.amber.shade700,
+                          ),
+                        ],
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      StatusPill(status: job.status),
-                      const SizedBox(height: 4),
-                      Text(
-                        dateText,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w500,
-                            ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      job.latestNote.isNotEmpty
-                          ? job.latestNote
-                          : 'Applied on ${DateFormat('MMM d').format(job.appliedDate)}',
+                    const SizedBox(height: 3),
+                    Text(
+                      job.role,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: isPriorityRejected
-                                ? Colors.red.shade400
-                                : Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                            fontWeight: isPriorityRejected
-                                ? FontWeight.w600
-                                : FontWeight.normal,
-                          ),
-                    ),
-                  ),
-                  if (job.timeline.length > 1) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${job.timeline.length} updates',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  StatusPill(status: job.status),
+                  const SizedBox(height: 5),
+                  Text(
+                    dateText,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                  ),
                 ],
               ),
             ],

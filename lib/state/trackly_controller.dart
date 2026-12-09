@@ -321,6 +321,50 @@ class TracklyController extends ChangeNotifier {
     }
   }
 
+  /// Removes Trackly's saved cloud file (`trackly_data.json`) from Google Drive
+  /// (and optionally clears local device data too).
+  Future<void> removeSavedDriveData({bool clearLocalCopy = false}) async {
+    if (user == null) return;
+    isSyncing = true;
+    errorMessage = null;
+    notifyListeners();
+
+    try {
+      final token = await _auth.getValidAccessToken();
+      if (token == null) {
+        errorMessage = 'Google session expired. Please sign in again.';
+        return;
+      }
+
+      final deleted = await _drive.deleteDriveDataFile(
+        accessToken: token,
+        cachedFileId: await _settings.loadDriveFileId(),
+      );
+      await _settings.saveDriveFileId(null);
+      lastSyncedAt = null;
+
+      if (clearLocalCopy) {
+        data = TracklyCloudData.empty();
+        await _settings.saveCloudData(data);
+        _restartAutoScanTimer();
+      }
+
+      statusMessage = deleted
+          ? (clearLocalCopy
+              ? 'Removed saved Trackly data from Google Drive and this device.'
+              : 'Removed saved Trackly data from Google Drive.')
+          : (clearLocalCopy
+              ? 'Cleared local data (no backup found on Google Drive).'
+              : 'No saved Trackly data found on Google Drive.');
+    } catch (e) {
+      errorMessage =
+          'Could not remove Drive data: ${e.toString().replaceFirst('Exception: ', '')}';
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> setScanStartDate(DateTime date) async {
     final normalized = DateTime(date.year, date.month, date.day);
     data = data.copyWith(
