@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/app_logger.dart';
+import '../widgets/glass_surface.dart';
 
 /// In-app diagnostic log viewer allowing users to inspect, filter, and copy
 /// deep Trackly logs directly on Android or Windows without USB debugging.
@@ -17,6 +18,8 @@ class _LogsScreenState extends State<LogsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return AnimatedBuilder(
       animation: AppLogger.instance,
       builder: (context, _) {
@@ -25,114 +28,139 @@ class _LogsScreenState extends State<LogsScreen> {
             ? all
             : all.where((e) => e.category == _selectedCategory).toList();
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Trackly Diagnostic Logs'),
-            actions: [
-              IconButton(
-                tooltip: 'Copy all logs',
-                onPressed: all.isEmpty
-                    ? null
-                    : () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: AppLogger.instance.exportAllText()),
-                        );
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Copied all Trackly logs to clipboard.'),
+        return TracklyBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: FrostedAppBar(
+              title: const Text('Trackly Diagnostic Logs'),
+              actions: [
+                IconButton(
+                  tooltip: 'Copy all logs',
+                  onPressed: all.isEmpty
+                      ? null
+                      : () async {
+                          await Clipboard.setData(
+                            ClipboardData(
+                              text: AppLogger.instance.exportAllText(),
                             ),
                           );
-                        }
-                      },
-                icon: const Icon(Icons.copy_all_rounded),
-              ),
-              IconButton(
-                tooltip: 'Clear logs',
-                onPressed: all.isEmpty ? null : AppLogger.instance.clear,
-                icon: const Icon(Icons.delete_sweep_outlined),
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      FilterChip(
-                        selected: _selectedCategory == null,
-                        label: Text('All (${all.length})'),
-                        onSelected: (_) =>
-                            setState(() => _selectedCategory = null),
-                      ),
-                      const SizedBox(width: 8),
-                      ...LogCategory.values.map((cat) {
-                        final count =
-                            all.where((e) => e.category == cat).length;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: FilterChip(
-                            selected: _selectedCategory == cat,
-                            label: Text('${cat.label} ($count)'),
-                            onSelected: (_) => setState(() {
-                              _selectedCategory =
-                                  _selectedCategory == cat ? null : cat;
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content:
+                                    Text('Copied all Trackly logs to clipboard.'),
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.copy_all_rounded),
+                ),
+                IconButton(
+                  tooltip: 'Clear logs',
+                  onPressed: all.isEmpty ? null : AppLogger.instance.clear,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                ),
+              ],
+            ),
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 860),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            FilterChip(
+                              selected: _selectedCategory == null,
+                              label: Text('All (${all.length})'),
+                              onSelected: (_) =>
+                                  setState(() => _selectedCategory = null),
+                            ),
+                            const SizedBox(width: 8),
+                            ...LogCategory.values.map((cat) {
+                              final count =
+                                  all.where((e) => e.category == cat).length;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: FilterChip(
+                                  selected: _selectedCategory == cat,
+                                  label: Text('${cat.label} ($count)'),
+                                  onSelected: (_) => setState(() {
+                                    _selectedCategory =
+                                        _selectedCategory == cat ? null : cat;
+                                  }),
+                                ),
+                              );
                             }),
-                          ),
-                        );
-                      }),
-                    ],
-                  ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: GlassSurface(
+                                enableBlur: true,
+                                borderRadius: 20,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                  vertical: 20,
+                                ),
+                                child: const Text(
+                                  'No diagnostic logs captured yet.',
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (_, index) {
+                                final entry = filtered[index];
+                                final isError = entry.level == 'ERROR';
+                                final isWarn = entry.level == 'WARN';
+                                final tint = isError
+                                    ? Colors.red
+                                    : isWarn
+                                        ? Colors.amber
+                                        : null;
+                                final fg = isError
+                                    ? (isDark
+                                        ? const Color(0xFFFCA5A5)
+                                        : Colors.red.shade800)
+                                    : isWarn
+                                        ? (isDark
+                                            ? const Color(0xFFFCD34D)
+                                            : Colors.amber.shade800)
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurface;
+                                return GlassSurface(
+                                  borderRadius: 12,
+                                  tintColor: tint,
+                                  padding: const EdgeInsets.all(12),
+                                  child: SelectableText(
+                                    entry.formatLine(),
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      height: 1.4,
+                                      color: fg,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 ),
               ),
-              Expanded(
-                child: filtered.isEmpty
-                    ? const Center(
-                        child: Text('No diagnostic logs captured yet.'),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (_, index) {
-                          final entry = filtered[index];
-                          final isError = entry.level == 'ERROR';
-                          final isWarn = entry.level == 'WARN';
-                          final bg = isError
-                              ? Colors.red.withValues(alpha: 0.10)
-                              : isWarn
-                                  ? Colors.amber.withValues(alpha: 0.10)
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest
-                                      .withValues(alpha: 0.45);
-                          final fg = isError
-                              ? Colors.red.shade400
-                              : isWarn
-                                  ? Colors.amber.shade700
-                                  : Theme.of(context).colorScheme.onSurface;
-                          return Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: bg,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: SelectableText(
-                              entry.formatLine(),
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 12,
-                                color: fg,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
+            ),
           ),
         );
       },

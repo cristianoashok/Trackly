@@ -22,6 +22,8 @@ import 'package:trackly/ui/screens/insights_screen.dart';
 import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
 import 'package:trackly/ui/screens/trash_bin_screen.dart';
+import 'package:trackly/ui/theme/trackly_theme.dart';
+import 'package:trackly/ui/widgets/glass_surface.dart';
 import 'package:trackly/ui/widgets/job_detail_sheet.dart';
 
 class _InMemorySettingsService extends SettingsService {
@@ -1045,5 +1047,56 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frosted glass theme renders HomeScreen & SettingsScreen cleanly in dark and light mode with reduced motion',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final now = DateTime(2026, 12, 9);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'g1',
+            company: 'Stripe',
+            role: 'Product Manager',
+            status: JobStatus.interview,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Invited to final round',
+            isPriority: true,
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TracklyTheme.light(),
+          darkTheme: TracklyTheme.dark(),
+          themeMode: mode,
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: HomeScreen(controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TracklyBackdrop), findsOneWidget);
+      expect(find.byType(FrostedAppBar), findsOneWidget);
+      expect(find.byType(GlassSurface), findsWidgets);
+      expect(find.text('Stripe'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

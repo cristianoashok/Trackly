@@ -8,6 +8,7 @@ import '../../config/app_oauth_config.dart';
 import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
+import '../widgets/glass_surface.dart';
 import 'logs_screen.dart';
 import 'trash_bin_screen.dart';
 
@@ -108,51 +109,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final selectedProvider = ctrl.selectedProvider;
         final dateFmt = DateFormat('MMM d, yyyy');
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Trackly Settings'),
-          ),
-          body: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (ctrl.errorMessage != null)
-                    _buildFeedbackBanner(
-                      message: ctrl.errorMessage!,
-                      isError: true,
-                      onDismiss: ctrl.clearMessages,
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+        return TracklyBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: const FrostedAppBar(
+              title: Text('Trackly Settings'),
+            ),
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 740),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  children: [
+                    AnimatedSize(
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: Column(
+                        children: [
+                          if (ctrl.errorMessage != null)
+                            _buildFeedbackBanner(
+                              message: ctrl.errorMessage!,
+                              isError: true,
+                              onDismiss: ctrl.clearMessages,
+                            ),
+                          if (ctrl.statusMessage != null)
+                            _buildFeedbackBanner(
+                              message: ctrl.statusMessage!,
+                              isError: false,
+                              onDismiss: ctrl.clearMessages,
+                            ),
+                        ],
+                      ),
                     ),
-                  if (ctrl.statusMessage != null)
-                    _buildFeedbackBanner(
-                      message: ctrl.statusMessage!,
-                      isError: false,
-                      onDismiss: ctrl.clearMessages,
-                    ),
-                  _buildSetupChecklistCard(ctrl),
-                  const SizedBox(height: 16),
-                  _buildGoogleAccountCard(ctrl),
-                  const SizedBox(height: 16),
-                  _buildAiProviderCard(ctrl, selectedProvider),
-                  const SizedBox(height: 16),
-                  _buildAutoScanCard(ctrl),
-                  const SizedBox(height: 16),
-                  _buildFingerprintMemoryCard(ctrl, dateFmt),
-                  const SizedBox(height: 16),
-                  _buildTrashBinCard(ctrl),
-                  const SizedBox(height: 16),
-                  _buildDeepLogsCard(ctrl),
-                  const SizedBox(height: 16),
-                  _buildPrivacyAndLegalCard(),
-                  const SizedBox(height: 24),
-                ],
+                    _buildSetupChecklistCard(ctrl),
+                    const SizedBox(height: 22),
+                    _sectionHeader(context, 'Account & AI', isDark: isDark),
+                    const SizedBox(height: 10),
+                    _buildGoogleAccountCard(ctrl),
+                    const SizedBox(height: 12),
+                    _buildAiProviderCard(ctrl, selectedProvider),
+                    const SizedBox(height: 24),
+                    _sectionHeader(context, 'Scanning & Schedule', isDark: isDark),
+                    const SizedBox(height: 10),
+                    _buildAutoScanCard(ctrl),
+                    const SizedBox(height: 12),
+                    _buildFingerprintMemoryCard(ctrl, dateFmt),
+                    const SizedBox(height: 24),
+                    _sectionHeader(context, 'Data, Logs & Privacy', isDark: isDark),
+                    const SizedBox(height: 10),
+                    _buildTrashBinCard(ctrl),
+                    const SizedBox(height: 12),
+                    _buildDeepLogsCard(ctrl),
+                    const SizedBox(height: 12),
+                    _buildPrivacyAndLegalCard(),
+                    const SizedBox(height: 24),
+                  ],
+                ),
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _sectionHeader(
+    BuildContext context,
+    String title, {
+    required bool isDark,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        title.toUpperCase(),
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              letterSpacing: 1.1,
+              fontWeight: FontWeight.w700,
+              color: isDark
+                  ? const Color(0xFF94A3B8)
+                  : Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+      ),
     );
   }
 
@@ -212,41 +255,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final aiDone = !ctrl.selectedProvider.requiresApiKey ||
         ctrl.activeApiKey.trim().isNotEmpty;
 
-    return Card(
-      elevation: 0,
-      color: Theme.of(context)
-          .colorScheme
-          .surfaceContainerHighest
-          .withValues(alpha: 0.45),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _stepChip(
-              label: googleDone ? '1. Google Connected' : '1. Connect Google',
-              done: googleDone,
-            ),
-            _stepChip(
-              label: aiDone ? '2. AI Reader Ready' : '2. AI Model / Key',
-              done: aiDone,
-            ),
-          ],
-        ),
+    return GlassSurface(
+      enableBlur: true,
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _stepChip(
+            label: googleDone ? '1. Google Connected' : '1. Connect Google',
+            done: googleDone,
+          ),
+          _stepChip(
+            label: aiDone ? '2. AI Reader Ready' : '2. AI Model / Key',
+            done: aiDone,
+          ),
+        ],
       ),
     );
   }
 
   Widget _stepChip({required String label, required bool done}) {
-    final color = done ? Colors.green.shade700 : Colors.orange.shade800;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = done
+        ? (isDark ? const Color(0xFF4ADE80) : Colors.green.shade700)
+        : (isDark ? const Color(0xFFFBBF24) : Colors.orange.shade800);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: color.withValues(alpha: 0.13),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        border: Border.all(color: color.withValues(alpha: 0.32)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -278,29 +319,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required bool isError,
     required VoidCallback onDismiss,
   }) {
-    final color = isError ? Colors.red.shade800 : Colors.green.shade800;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: (isError ? Colors.red : Colors.green).withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isError ? Icons.error_outline_rounded : Icons.check_circle_outline,
-            color: color,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: Text(message, style: TextStyle(color: color))),
-          IconButton(
-            icon: Icon(Icons.close, size: 18, color: color),
-            onPressed: onDismiss,
-          ),
-        ],
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = isError
+        ? (isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800)
+        : (isDark ? const Color(0xFF86EFAC) : Colors.green.shade800);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GlassSurface(
+        enableBlur: true,
+        borderRadius: 16,
+        tintColor: isError ? Colors.red : Colors.green,
+        borderColor: color.withValues(alpha: 0.30),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              isError
+                  ? Icons.error_outline_rounded
+                  : Icons.check_circle_outline,
+              color: color,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(color: color, fontWeight: FontWeight.w500),
+              ),
+            ),
+            IconButton(
+              icon: Icon(Icons.close_rounded, size: 18, color: color),
+              onPressed: onDismiss,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -308,103 +360,117 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildGoogleAccountCard(TracklyController ctrl) {
     final isSignedIn = ctrl.user != null;
     final hasOAuth = ctrl.hasAppOAuthConfigured;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.account_circle_rounded, size: 28),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Google Account (Gmail + Drive Sync)',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (isSignedIn) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.3),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.verified_user_rounded, color: Colors.green),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ctrl.user!.name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          Text(ctrl.user!.email),
-                        ],
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.account_circle_rounded,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Google Account (Gmail + Drive Sync)',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
-                    ),
-                    TextButton(
-                      onPressed: ctrl.signOut,
-                      child: const Text('Sign Out'),
-                    ),
-                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed:
-                    ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
-                icon: const Icon(Icons.cloud_off_outlined, color: Colors.red),
-                label: const Text(
-                  'Remove Saved Drive Data',
-                  style: TextStyle(color: Colors.red),
-                ),
-              ),
-            ] else if (hasOAuth) ...[
-              const Text(
-                'Sign in with Google in one click to scan your job emails (read-only) '
-                'and sync your tracker across Windows and Android via Google Drive.',
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: ctrl.isSigningIn ? null : ctrl.signInWithGoogle,
-                icon: ctrl.isSigningIn
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.login_rounded),
-                label: const Text('Sign in with Google'),
-              ),
-            ] else ...[
-              const Text(
-                'This local developer build does not have Google Sign-In bundled yet. '
-                'Build with --dart-define-from-file=secrets/dart_defines.json, or load an '
-                'OAuth JSON once below.',
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => _showDeveloperOAuthImportDialog(ctrl),
-                icon: const Icon(Icons.file_upload_outlined),
-                label: const Text('Load OAuth Config JSON'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          if (isSignedIn) ...[
+            GlassSurface(
+              borderRadius: 14,
+              tintColor: Colors.green,
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.verified_user_rounded,
+                    color: isDark ? const Color(0xFF4ADE80) : Colors.green,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ctrl.user!.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          ctrl.user!.email,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: ctrl.signOut,
+                    child: const Text('Sign Out'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed:
+                  ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
+              icon: const Icon(Icons.cloud_off_outlined, color: Colors.red, size: 18),
+              label: const Text(
+                'Remove Saved Drive Data',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+          ] else if (hasOAuth) ...[
+            Text(
+              'Sign in once to read job updates and auto-sync your tracker with Google Drive.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: ctrl.isSigningIn ? null : ctrl.signInWithGoogle,
+              icon: ctrl.isSigningIn
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.login_rounded),
+              label: const Text('Sign in with Google'),
+            ),
+          ] else ...[
+            Text(
+              'Local build without bundled Sign-In. Build with secrets/dart_defines.json or load OAuth JSON once.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => _showDeveloperOAuthImportDialog(ctrl),
+              icon: const Icon(Icons.file_upload_outlined),
+              label: const Text('Load OAuth Config JSON'),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -414,193 +480,213 @@ class _SettingsScreenState extends State<SettingsScreen> {
     AiProviderType selectedProvider,
   ) {
     final hasSavedKey = ctrl.activeApiKey.trim().isNotEmpty;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.auto_awesome_rounded, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'AI Email Reader',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<AiProviderType>(
-              initialValue: selectedProvider,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'AI Model / Provider',
-                border: OutlineInputBorder(),
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.auto_awesome_rounded,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
               ),
-              items: AiProviderType.values.map((provider) {
-                return DropdownMenuItem(
-                  value: provider,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          provider.displayName,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'AI Email Reader',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: provider.isActiveForScanning
-                              ? Colors.green.withValues(alpha: 0.14)
-                              : Colors.grey.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          provider.badgeLabel,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: provider.isActiveForScanning
-                                ? Colors.green.shade800
-                                : Colors.grey.shade700,
-                          ),
-                        ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<AiProviderType>(
+            initialValue: selectedProvider,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'AI Model / Provider',
+            ),
+            items: AiProviderType.values.map((provider) {
+              return DropdownMenuItem(
+                value: provider,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        provider.displayName,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ],
-                  ),
-                );
-              }).toList(),
-              onChanged: _onProviderChanged,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              selectedProvider.helperDescription,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-            if (selectedProvider.requiresApiKey) ...[
-              const SizedBox(height: 12),
-              if (hasSavedKey && !_isReplacingApiKey)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.green.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: Colors.green.withValues(alpha: 0.3),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.key_rounded,
-                        color: Colors.green,
-                        size: 20,
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${selectedProvider.displayName} API Key Saved ✓',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: Colors.green.shade800,
-                          ),
+                      decoration: BoxDecoration(
+                        color: provider.isActiveForScanning
+                            ? Colors.green.withValues(alpha: 0.14)
+                            : Colors.grey.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        provider.badgeLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: provider.isActiveForScanning
+                              ? (isDark
+                                  ? const Color(0xFF4ADE80)
+                                  : Colors.green.shade800)
+                              : Colors.grey.shade700,
                         ),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _apiKeyController.clear();
-                            _obscureApiKey = true;
-                            _isReplacingApiKey = true;
-                          });
-                        },
-                        child: const Text('Replace'),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          await ctrl.clearApiKey(selectedProvider);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '${selectedProvider.displayName} API key removed.',
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            onChanged: _onProviderChanged,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            selectedProvider.helperDescription,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+          AnimatedSize(
+            duration: disableAnimations
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: selectedProvider.requiresApiKey
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 12),
+                      if (hasSavedKey && !_isReplacingApiKey)
+                        GlassSurface(
+                          borderRadius: 14,
+                          tintColor: Colors.green,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.key_rounded,
+                                color: isDark
+                                    ? const Color(0xFF4ADE80)
+                                    : Colors.green,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '${selectedProvider.displayName} API Key Saved ✓',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? const Color(0xFF86EFAC)
+                                        : Colors.green.shade800,
+                                  ),
                                 ),
                               ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _apiKeyController.clear();
+                                    _obscureApiKey = true;
+                                    _isReplacingApiKey = true;
+                                  });
+                                },
+                                child: const Text('Replace'),
+                              ),
+                              TextButton(
+                                onPressed: () async {
+                                  await ctrl.clearApiKey(selectedProvider);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          '${selectedProvider.displayName} API key removed.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                                child: const Text('Remove'),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        _buildApiKeyEditor(
+                          ctrl,
+                          selectedProvider,
+                          showCancel: hasSavedKey,
+                        ),
+                      if (selectedProvider == AiProviderType.copilot) ...[
+                        const SizedBox(height: 10),
+                        Builder(
+                          builder: (_) {
+                            if (_copilotEndpointController.text
+                                    .trim()
+                                    .isEmpty &&
+                                ctrl.copilotEndpoint.isNotEmpty) {
+                              _copilotEndpointController.text =
+                                  ctrl.copilotEndpoint;
+                            }
+                            return TextField(
+                              controller: _copilotEndpointController,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Copilot / GitHub Models Endpoint',
+                                hintText:
+                                    'https://models.github.ai/inference/chat/completions',
+                              ),
                             );
-                          }
-                        },
-                        child: const Text('Remove'),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                _buildApiKeyEditor(
-                  ctrl,
-                  selectedProvider,
-                  showCancel: hasSavedKey,
-                ),
-              if (selectedProvider == AiProviderType.copilot) ...[
-                const SizedBox(height: 10),
-                Builder(
-                  builder: (_) {
-                    if (_copilotEndpointController.text.trim().isEmpty &&
-                        ctrl.copilotEndpoint.isNotEmpty) {
-                      _copilotEndpointController.text = ctrl.copilotEndpoint;
-                    }
-                    return TextField(
-                      controller: _copilotEndpointController,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Copilot / GitHub Models Endpoint',
-                        hintText:
-                            'https://models.github.ai/inference/chat/completions',
-                        border: OutlineInputBorder(),
-                      ),
-                    );
-                  },
-                ),
-                if (hasSavedKey && !_isReplacingApiKey) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        await ctrl.saveCopilotEndpoint(
-                          _copilotEndpointController.text,
-                        );
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Copilot endpoint updated.'),
+                          },
+                        ),
+                        if (hasSavedKey && !_isReplacingApiKey) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await ctrl.saveCopilotEndpoint(
+                                  _copilotEndpointController.text,
+                                );
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Copilot endpoint updated.'),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.link_rounded, size: 18),
+                              label: const Text('Save Endpoint'),
                             ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.link_rounded, size: 18),
-                      label: const Text('Save Endpoint'),
-                    ),
-                  ),
-                ],
-              ],
-            ],
-          ],
-        ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
       ),
     );
   }
@@ -682,86 +768,107 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildAutoScanCard(TracklyController ctrl) {
     const presets = [5, 15, 30, 60, 120, 240];
     final currentMinutes = ctrl.autoScanIntervalMinutes;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.schedule_rounded, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Auto-Scan Schedule',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.schedule_rounded,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Auto-Scan Schedule',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Auto-scan inbox & sync Drive'),
-              subtitle: Text(
-                ctrl.autoScanEnabled
-                    ? 'Runs every $currentMinutes min (plus Android background alerts every >=15m even when closed).'
-                    : 'Off — scan runs only when you tap Scan.',
-              ),
-              value: ctrl.autoScanEnabled,
-              onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),
-            ),
-            if (ctrl.autoScanEnabled) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Scan Interval (minutes)',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ...presets.map((mins) {
-                    final selected = currentMinutes == mins;
-                    final label = mins >= 60 && mins % 60 == 0
-                        ? '${mins ~/ 60} hr ($mins min)'
-                        : '$mins min';
-                    return ChoiceChip(
-                      selected: selected,
-                      label: Text(label),
-                      onSelected: (_) =>
-                          ctrl.setAutoScan(intervalMinutes: mins),
-                    );
-                  }),
-                  ActionChip(
-                    avatar: const Icon(Icons.edit_outlined, size: 16),
-                    label: Text(
-                      presets.contains(currentMinutes)
-                          ? 'Custom'
-                          : '$currentMinutes min (Custom)',
-                    ),
-                    onPressed: () async {
-                      final mins = await showDialog<int>(
-                        context: context,
-                        builder: (_) => _CustomMinutesDialog(
-                          initialMinutes: currentMinutes,
-                        ),
-                      );
-                      if (mins != null) {
-                        await ctrl.setAutoScan(intervalMinutes: mins);
-                      }
-                    },
-                  ),
-                ],
               ),
             ],
-          ],
-        ),
+          ),
+          const SizedBox(height: 4),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Auto-scan inbox & sync Drive'),
+            subtitle: Text(
+              ctrl.autoScanEnabled
+                  ? 'Every $currentMinutes min (plus Android background alerts every >=15m).'
+                  : 'Off — runs only when you tap Scan.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            value: ctrl.autoScanEnabled,
+            onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),
+          ),
+          AnimatedSize(
+            duration: disableAnimations
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: ctrl.autoScanEnabled
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Scan Interval (minutes)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ...presets.map((mins) {
+                            final selected = currentMinutes == mins;
+                            final label = mins >= 60 && mins % 60 == 0
+                                ? '${mins ~/ 60} hr ($mins min)'
+                                : '$mins min';
+                            return ChoiceChip(
+                              selected: selected,
+                              label: Text(label),
+                              onSelected: (_) =>
+                                  ctrl.setAutoScan(intervalMinutes: mins),
+                            );
+                          }),
+                          ActionChip(
+                            avatar: const Icon(Icons.edit_outlined, size: 16),
+                            label: Text(
+                              presets.contains(currentMinutes)
+                                  ? 'Custom'
+                                  : '$currentMinutes min (Custom)',
+                            ),
+                            onPressed: () async {
+                              final mins = await showDialog<int>(
+                                context: context,
+                                builder: (_) => _CustomMinutesDialog(
+                                  initialMinutes: currentMinutes,
+                                ),
+                              );
+                              if (mins != null) {
+                                await ctrl.setAutoScan(intervalMinutes: mins);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
       ),
     );
   }
@@ -775,140 +882,149 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final nextWindowStart = ctrl.data.computeEffectiveQueryStartDate();
     final fingerprintCount = ctrl.data.fingerprints.length;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.fingerprint_rounded, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Rolling Scan Window & Fingerprints',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.fingerprint_rounded,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Rolling Scan Window & Fingerprints',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _infoRow(
-              'Job Search Start Date',
-              startDate == null
-                  ? 'Not set (asks on first scan)'
-                  : dateFmt.format(startDate),
-            ),
-            _infoRow(
-              'Last Completed Scan',
-              lastScanDate == null
-                  ? 'Never scanned yet'
-                  : dateFmt.format(lastScanDate),
-            ),
-            _infoRow(
-              'Next Scan Window Starts',
-              nextWindowStart == null
-                  ? 'Uses Start Date on first scan'
-                  : '${dateFmt.format(nextWindowStart)} -> Today (skips fingerprinted)',
-            ),
-            _infoRow(
-              'Fingerprinted Emails Remembered',
-              '$fingerprintCount emails (synced across Windows & Android)',
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _pickStartDate,
-                  icon: const Icon(Icons.edit_calendar_rounded),
-                  label: const Text('Change Start Date'),
-                ),
-                TextButton.icon(
-                  onPressed: fingerprintCount == 0
-                      ? null
-                      : () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Reset Scan Memory?'),
-                              content: const Text(
-                                'This keeps your job list, but clears remembered email fingerprints '
-                                'so the next scan re-checks from your Start Date.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.of(ctx).pop(false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.of(ctx).pop(true),
-                                  child: const Text('Reset'),
-                                ),
-                              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _infoRow(
+            'Job Search Start Date',
+            startDate == null
+                ? 'Not set (asks on first scan)'
+                : dateFmt.format(startDate),
+          ),
+          _infoRow(
+            'Last Completed Scan',
+            lastScanDate == null
+                ? 'Never scanned yet'
+                : dateFmt.format(lastScanDate),
+          ),
+          _infoRow(
+            'Next Scan Window Starts',
+            nextWindowStart == null
+                ? 'Uses Start Date on first scan'
+                : '${dateFmt.format(nextWindowStart)} -> Today',
+          ),
+          _infoRow(
+            'Fingerprinted Emails Remembered',
+            '$fingerprintCount emails',
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickStartDate,
+                icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+                label: const Text('Change Start Date'),
+              ),
+              TextButton.icon(
+                onPressed: fingerprintCount == 0
+                    ? null
+                    : () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Reset Scan Memory?'),
+                            content: const Text(
+                              'This keeps your job list, but clears remembered email fingerprints '
+                              'so the next scan re-checks from your Start Date.',
                             ),
-                          );
-                          if (ok == true) {
-                            await ctrl.resetScanMemory();
-                          }
-                        },
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('Reset Fingerprints'),
-                ),
-              ],
-            ),
-          ],
-        ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.of(ctx).pop(true),
+                                child: const Text('Reset'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          await ctrl.resetScanMemory();
+                        }
+                      },
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Reset Fingerprints'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildTrashBinCard(TracklyController ctrl) {
     final trashCount = ctrl.data.trashedJobs.length;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.delete_outline_rounded, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Delete Bin (30-Day Recovery)',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.delete_outline_rounded,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Delete Bin (30-Day Recovery)',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            trashCount == 0
+                ? 'Empty • Deleted items stay recoverable for 30 days.'
+                : '$trashCount deleted ${trashCount == 1 ? 'job' : 'jobs'} waiting in the bin.',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(height: 8),
-            Text(
-              trashCount == 0
-                  ? 'No deleted jobs right now. Deleted items stay here for 30 days before auto-deleting.'
-                  : '$trashCount deleted ${trashCount == 1 ? 'job' : 'jobs'} waiting in the bin. Recover or delete forever anytime.',
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => TrashBinScreen(controller: ctrl),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.auto_delete_outlined),
-              label: Text('Open Delete Bin ($trashCount)'),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                TracklyPageRoute(
+                  builder: (_) => TrashBinScreen(controller: ctrl),
+                ),
+              );
+            },
+            icon: const Icon(Icons.auto_delete_outlined, size: 18),
+            label: Text('Open Delete Bin ($trashCount)'),
+          ),
+        ],
       ),
     );
   }
@@ -918,57 +1034,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
       animation: AppLogger.instance,
       builder: (context, _) {
         final count = AppLogger.instance.entries.length;
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.bug_report_outlined, size: 26),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Deep Diagnostic Logs',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Captures OAuth, Drive sync, Gmail, AI, and UI error details inside '
-                  'the app (without needing a USB cable). Secrets and API keys are masked.',
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Deep Verbose Logging'),
-                  value: AppLogger.instance.deepLoggingEnabled,
-                  onChanged: ctrl.setDeepLoggingEnabled,
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const LogsScreen(),
+        return GlassSurface(
+          borderRadius: 20,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.bug_report_outlined,
+                    size: 24,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Deep Diagnostic Logs',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
-                        );
-                      },
-                      icon: const Icon(Icons.receipt_long_rounded),
-                      label: Text('View / Copy Logs ($count)'),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Masked in-app logs for OAuth, Drive, Gmail, and AI.',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
-              ],
-            ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Deep Verbose Logging'),
+                value: AppLogger.instance.deepLoggingEnabled,
+                onChanged: ctrl.setDeepLoggingEnabled,
+              ),
+              const SizedBox(height: 4),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    TracklyPageRoute(
+                      builder: (_) => const LogsScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                label: Text('View / Copy Logs ($count)'),
+              ),
+            ],
           ),
         );
       },
@@ -1013,52 +1128,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.privacy_tip_outlined, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Privacy, Permissions & Terms',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
+    return GlassSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.privacy_tip_outlined,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Privacy, Permissions & Terms',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Read-only Gmail access and private Drive backup (trackly_data.json) only.',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Trackly only reads Gmail to match job emails and only writes '
-              'trackly_data.json to your personal Google Drive.',
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      openExternalOrInfo(privacyUrl, 'Trackly Privacy Policy'),
-                  icon: const Icon(Icons.policy_outlined),
-                  label: const Text('Privacy Policy'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      openExternalOrInfo(termsUrl, 'Trackly Terms of Service'),
-                  icon: const Icon(Icons.description_outlined),
-                  label: const Text('Terms of Service'),
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () =>
+                    openExternalOrInfo(privacyUrl, 'Trackly Privacy Policy'),
+                icon: const Icon(Icons.policy_outlined, size: 18),
+                label: const Text('Privacy Policy'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    openExternalOrInfo(termsUrl, 'Trackly Terms of Service'),
+                icon: const Icon(Icons.description_outlined, size: 18),
+                label: const Text('Terms of Service'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

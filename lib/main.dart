@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'services/app_logger.dart';
 import 'state/trackly_controller.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/theme/trackly_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -101,20 +102,8 @@ class _TracklyAppState extends State<TracklyApp> {
     return MaterialApp(
       title: 'Trackly',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF2563EB),
-          brightness: Brightness.light,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3B82F6),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: TracklyTheme.light(),
+      darkTheme: TracklyTheme.dark(),
       themeMode: ThemeMode.system,
       home: HomeScreen(controller: _controller),
     );

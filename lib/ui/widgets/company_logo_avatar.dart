@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
 
-/// Displays the official company logo using the company domain (or fallback
-/// domain guess), gracefully falling back to a styled initial badge.
+/// Displays the official company logo inside a rounded glossy badge,
+/// gracefully falling back to a tinted initial monogram.
 class CompanyLogoAvatar extends StatelessWidget {
   final String company;
   final String? domain;
@@ -20,11 +20,13 @@ class CompanyLogoAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final resolvedDomain = (domain != null && domain!.trim().isNotEmpty)
         ? domain!.trim()
         : JobApplication.inferCompanyDomain(company);
     final initial =
         company.trim().isNotEmpty ? company.trim()[0].toUpperCase() : '?';
+    final radius = BorderRadius.circular(13);
 
     Widget fallbackBadge() {
       return Container(
@@ -32,14 +34,24 @@ class CompanyLogoAvatar extends StatelessWidget {
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: accentColor.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(12),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              accentColor.withValues(alpha: isDark ? 0.24 : 0.16),
+              accentColor.withValues(alpha: isDark ? 0.10 : 0.07),
+            ],
+          ),
+          borderRadius: radius,
+          border: Border.all(
+            color: accentColor.withValues(alpha: 0.26),
+          ),
         ),
         child: Text(
           initial,
           style: TextStyle(
             fontSize: size * 0.42,
-            fontWeight: FontWeight.bold,
+            fontWeight: FontWeight.w700,
             color: accentColor,
           ),
         ),
@@ -57,11 +69,20 @@ class CompanyLogoAvatar extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: Colors.white.withValues(alpha: isDark ? 0.94 : 0.98),
+        borderRadius: radius,
         border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.22)
+              : const Color(0xFF0F172A).withValues(alpha: 0.08),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Image.network(
@@ -70,11 +91,19 @@ class CompanyLogoAvatar extends StatelessWidget {
         height: size,
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => fallbackBadge(),
-        frameBuilder: (_, child, frame, _) {
+        frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
           if (frame == null) return fallbackBadge();
-          return Padding(
-            padding: const EdgeInsets.all(5),
+          final padded = Padding(
+            padding: const EdgeInsets.all(5.5),
             child: child,
+          );
+          if (wasSynchronouslyLoaded) return padded;
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            builder: (_, opacity, c) => Opacity(opacity: opacity, child: c),
+            child: padded,
           );
         },
       ),

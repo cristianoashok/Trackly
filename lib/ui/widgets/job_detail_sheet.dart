@@ -6,6 +6,7 @@ import '../../models/job_application.dart';
 import '../../services/company_info_service.dart';
 import '../../state/trackly_controller.dart';
 import 'company_logo_avatar.dart';
+import 'glass_surface.dart';
 import 'status_pill.dart';
 
 /// Modal details sheet showing company background, status dropdown, timeline
@@ -88,110 +89,102 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Card(
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        color: Theme.of(context)
-            .colorScheme
-            .primaryContainer
-            .withValues(alpha: 0.30),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
+      child: GlassSurface(
+        borderRadius: 16,
+        tintColor: Theme.of(context).colorScheme.primary,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.link_rounded,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  'Deadlines, Recruiter & Links',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+              ],
+            ),
+            if (hasDeadline) ...[
+              const SizedBox(height: 10),
+              Row(
                 children: [
-                  Icon(Icons.link_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text(
-                    'Deadlines, Recruiter & Links',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  const Icon(Icons.event_rounded, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      [
+                        if ((job.nextDeadlineLabel ?? '').isNotEmpty)
+                          job.nextDeadlineLabel!,
+                        if (job.nextDeadline != null)
+                          dateFmt.format(job.nextDeadline!),
+                      ].join(' • '),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              if (hasDeadline) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(Icons.event_rounded, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        [
-                          if ((job.nextDeadlineLabel ?? '').isNotEmpty)
-                            job.nextDeadlineLabel!,
-                          if (job.nextDeadline != null)
-                            dateFmt.format(job.nextDeadline!),
-                        ].join(' • '),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              if (hasRecruiter) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(Icons.person_outline_rounded, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        [
-                          if ((job.recruiterName ?? '').isNotEmpty)
-                            job.recruiterName!,
-                          if ((job.recruiterEmail ?? '').isNotEmpty)
-                            job.recruiterEmail!,
-                        ].join(' • '),
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              if (hasMeeting ||
-                  (job.recruiterEmail ?? '').isNotEmpty ||
-                  hasPortal) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (hasMeeting)
-                      FilledButton.tonalIcon(
-                        onPressed: () => _openExternalLink(job.meetingUrl!),
-                        icon: const Icon(Icons.video_call_outlined, size: 18),
-                        label: const Text('Open Test / Call'),
-                      ),
-                    if ((job.recruiterEmail ?? '').isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () => _openExternalLink(
-                          'mailto:${job.recruiterEmail!}',
-                        ),
-                        icon: const Icon(Icons.mail_outline_rounded, size: 18),
-                        label: const Text('Email Recruiter'),
-                      ),
-                    if (hasPortal)
-                      OutlinedButton.icon(
-                        onPressed: () => _openExternalLink(job.portalUrl!),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: const Text('Open Portal'),
-                      ),
-                  ],
-                ),
-              ],
             ],
-          ),
+            if (hasRecruiter) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(Icons.person_outline_rounded, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      [
+                        if ((job.recruiterName ?? '').isNotEmpty)
+                          job.recruiterName!,
+                        if ((job.recruiterEmail ?? '').isNotEmpty)
+                          job.recruiterEmail!,
+                      ].join(' • '),
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (hasMeeting ||
+                (job.recruiterEmail ?? '').isNotEmpty ||
+                hasPortal) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (hasMeeting)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _openExternalLink(job.meetingUrl!),
+                      icon: const Icon(Icons.video_call_outlined, size: 18),
+                      label: const Text('Open Test / Call'),
+                    ),
+                  if ((job.recruiterEmail ?? '').isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () => _openExternalLink(
+                        'mailto:${job.recruiterEmail!}',
+                      ),
+                      icon: const Icon(Icons.mail_outline_rounded, size: 18),
+                      label: const Text('Email Recruiter'),
+                    ),
+                  if (hasPortal)
+                    OutlinedButton.icon(
+                      onPressed: () => _openExternalLink(job.portalUrl!),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open Portal'),
+                    ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -202,116 +195,127 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
       future: _companyFuture,
       builder: (context, snapshot) {
         final profile = snapshot.data;
-        return Card(
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          color: Theme.of(context)
-              .colorScheme
-              .surfaceContainerHighest
-              .withValues(alpha: 0.45),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.business_rounded,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'About $companyName',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                    if (profile?.ticker != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.green.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          profile!.ticker!,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.green.shade800,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (snapshot.connectionState == ConnectionState.waiting)
-                  const Row(
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      SizedBox(width: 8),
-                      Text(
-                        'Looking up simple company overview...',
-                        style: TextStyle(fontSize: 12.5),
-                      ),
-                    ],
-                  )
-                else if (profile == null)
-                  Text(
-                    'Public overview and stock numbers aren\'t listed for $companyName yet.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                  )
-                else ...[
-                  Text(
-                    profile.simpleDescription,
-                    style: const TextStyle(fontSize: 13.5, height: 1.4),
+        final isLoading = snapshot.connectionState == ConnectionState.waiting;
+        return GlassSurface(
+          borderRadius: 16,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.business_rounded,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
-                  if (profile.hasFacts) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (profile.industry != null)
-                          _factPill('What they do', profile.industry!),
-                        if (profile.headquarters != null)
-                          _factPill('HQ', profile.headquarters!),
-                        if (profile.founded != null)
-                          _factPill('Founded', profile.founded!),
-                        if (profile.employees != null)
-                          _factPill('Size', '${profile.employees!} staff'),
-                        if (profile.sharePrice != null)
-                          _factPill('Share Price', profile.sharePrice!),
-                        if (profile.revenue != null)
-                          _factPill('Revenue', profile.revenue!),
-                        if (profile.netIncome != null)
-                          _factPill('Last Profit', profile.netIncome!),
-                      ],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'About $companyName',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
                     ),
-                  ],
+                  ),
+                  if (profile?.ticker != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.green.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.green.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Text(
+                        profile!.ticker!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFF4ADE80)
+                              : Colors.green.shade800,
+                        ),
+                      ),
+                    ),
                 ],
-              ],
-            ),
+              ),
+              const SizedBox(height: 10),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                child: isLoading
+                    ? const Row(
+                        key: ValueKey('loading'),
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Looking up simple company overview...',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                        ],
+                      )
+                    : profile == null
+                        ? Text(
+                            key: const ValueKey('empty'),
+                            'Public overview and stock numbers aren\'t listed for $companyName yet.',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          )
+                        : Column(
+                            key: const ValueKey('loaded'),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                profile.simpleDescription,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.45,
+                                ),
+                              ),
+                              if (profile.hasFacts) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    if (profile.industry != null)
+                                      _factPill('What they do', profile.industry!),
+                                    if (profile.headquarters != null)
+                                      _factPill('HQ', profile.headquarters!),
+                                    if (profile.founded != null)
+                                      _factPill('Founded', profile.founded!),
+                                    if (profile.employees != null)
+                                      _factPill('Size', '${profile.employees!} staff'),
+                                    if (profile.sharePrice != null)
+                                      _factPill('Share Price', profile.sharePrice!),
+                                    if (profile.revenue != null)
+                                      _factPill('Revenue', profile.revenue!),
+                                    if (profile.netIncome != null)
+                                      _factPill('Last Profit', profile.netIncome!),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+              ),
+            ],
           ),
         );
       },
@@ -392,14 +396,31 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurfaceVariant
+                            .withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       CompanyLogoAvatar(
                         company: liveJob.company,
                         domain: liveJob.companyDomain,
-                        accentColor: liveJob.status.color,
-                        size: 44,
+                        accentColor: StatusPill.readableAccent(
+                          liveJob.status,
+                          Theme.of(context).brightness,
+                        ),
+                        size: 46,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -509,30 +530,33 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                       (event) {
                         final isRejected = event.status == JobStatus.rejected;
                         final evidence = (event.evidenceQuote ?? '').trim();
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          elevation: 0,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest
-                              .withValues(alpha: 0.45),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
+                        final eventAccent = StatusPill.readableAccent(
+                          event.status,
+                          Theme.of(context).brightness,
+                        );
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: GlassSurface(
+                            borderRadius: 16,
+                            tintColor: isRejected ? Colors.red : eventAccent,
+                            padding: const EdgeInsets.all(14),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                SizedBox(
-                                  width: 24,
-                                  child: Align(
-                                    alignment: Alignment.topCenter,
-                                    child: Icon(
-                                      event.status.icon,
-                                      size: 18,
-                                      color: event.status.color,
-                                    ),
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: eventAccent.withValues(alpha: 0.16),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    event.status.icon,
+                                    size: 16,
+                                    color: eventAccent,
                                   ),
                                 ),
-                                const SizedBox(width: 10),
+                                const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
@@ -546,8 +570,8 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                             child: Text(
                                               event.status.label,
                                               style: TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                                color: event.status.color,
+                                                fontWeight: FontWeight.w700,
+                                                color: eventAccent,
                                               ),
                                             ),
                                           ),
@@ -562,8 +586,11 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                         ],
                                       ),
                                       if (event.note.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(event.note),
+                                        const SizedBox(height: 5),
+                                        Text(
+                                          event.note,
+                                          style: const TextStyle(height: 1.35),
+                                        ),
                                       ],
                                       if (evidence.isNotEmpty) ...[
                                         const SizedBox(height: 8),
@@ -576,15 +603,15 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                           decoration: BoxDecoration(
                                             color: (isRejected
                                                     ? Colors.red
-                                                    : event.status.color)
-                                                .withValues(alpha: 0.08),
+                                                    : eventAccent)
+                                                .withValues(alpha: 0.10),
                                             borderRadius:
-                                                BorderRadius.circular(8),
+                                                BorderRadius.circular(10),
                                             border: Border(
                                               left: BorderSide(
                                                 color: isRejected
                                                     ? Colors.red
-                                                    : event.status.color,
+                                                    : eventAccent,
                                                 width: 3,
                                               ),
                                             ),
