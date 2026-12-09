@@ -1,6 +1,11 @@
 package com.trackly.trackly
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -8,9 +13,10 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "trackly/wakelock"
+            "trackly/wakelock",
         ).setMethodCallHandler { call, result ->
             if (call.method == "setKeepScreenOn") {
                 val enabled = call.argument<Boolean>("enabled") ?: false
@@ -24,6 +30,51 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             } else {
                 result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "trackly/background_sync",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "schedulePeriodicScan" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val intervalMinutes = call.argument<Int>("intervalMinutes") ?: 30
+                    TracklyNotificationHelper.schedulePeriodicScan(
+                        applicationContext,
+                        enabled,
+                        intervalMinutes,
+                    )
+                    result.success(null)
+                }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                1001,
+                            )
+                        }
+                    }
+                    result.success(null)
+                }
+                "showUpdateNotification" -> {
+                    val title = call.argument<String>("title") ?: "Trackly Job Update"
+                    val body = call.argument<String>("body") ?: ""
+                    TracklyNotificationHelper.showUpdateNotification(
+                        applicationContext,
+                        title,
+                        body,
+                    )
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
     }

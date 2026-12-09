@@ -6,6 +6,7 @@
 - [x] **Better job list controls & auto Drive sync** — Edit company/role, merge duplicate job cards safely across Drive sync (tombstones), sort options (Latest Update, Priority First, Active First, Date Applied, Company A–Z), and automatic Google Drive sync on every email scan.
 - [x] **Auto-scan, Stop Scan, Priority tracking & 30-day Delete Bin** — Top Scan/Stop toggle preserving progress, configurable Auto-Scan interval in minutes, Priority filter tab (keeping rejected priority alerts visible), tap-to-open Timeline/Status/Notes with rejection email evidence line, long-press action popup, 30-day Delete Bin with recovery/purge, and removed Preview / manual Add Job / Drive icon clutter.
 - [x] **Front card redesign, Simple Company Info, Status Dropdown & Drive Data Removal** — Official company logos + clean Company/Role + Status/Date front cards (removed swipe-down refresh, home summary box, and card briefing), Status dropdown in details sheet, simple plain-English About Company card (overview, HQ, size, stock share price & revenue/profit when public), and option in Settings to delete saved Trackly data from Google Drive.
+- [x] **Deadlines, Recruiter & Portal Links, Funnel Stats & Android Background Alerts** — Automatically extract interview/test deadlines, Zoom/Meet/test links, recruiter contacts, and portal URLs (`InsightsScreen` + `JobDetailSheet`), show application funnel & response rate metrics (`Stats & Deadlines`), and run headless Android `WorkManager` periodic scans with `POST_NOTIFICATIONS` alerts for Interviews, Tests, Offers, and Priority Rejections.
 
 ## Up Next (Polish App First)
 - [ ] **Full accuracy review** — Check all 34+ scanned job applications to fine-tune any missed replies, statuses, or company-name edge cases.
@@ -16,10 +17,6 @@
 
 ## End-User Ideas & High-Value Features
 - [ ] **Follow-up nudges for silent applications** — Highlight applications that have had no reply for 14+ days so users know when to follow up or move on.
-- [ ] **Interview & test deadline extraction** — Extract upcoming interview times, assessment due dates, and meeting links automatically into a clear banner or calendar action.
-- [ ] **Recruiter contact & job portal links** — Save the recruiter's name/email and application portal link (`Workday`, `Greenhouse`, `Lever`) inside the job sheet so users never dig through Gmail.
-- [ ] **Application funnel & response stats** — Simple personal stats (e.g. response rate %, test-to-interview conversion, average reply wait time).
-- [ ] **True background notifications (Android)** — Run periodic background checks via Android WorkManager and send local push alerts when an Interview, Test, Offer, or Priority Rejection arrives.
 - [ ] **Export jobs (CSV / Excel)** — One-tap export of all jobs, dates, statuses, and notes for career counseling, unemployment tracking, or spreadsheets.
 
 ## Final Launch Stage (After App Is Fully Polished)

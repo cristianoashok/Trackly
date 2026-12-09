@@ -16,6 +16,12 @@ class AiEmailClassification {
   final JobStatus status;
   final String summary;
   final String evidenceQuote;
+  final DateTime? nextDeadline;
+  final String? deadlineLabel;
+  final String? meetingUrl;
+  final String? recruiterName;
+  final String? recruiterEmail;
+  final String? portalUrl;
   final double confidence;
 
   const AiEmailClassification({
@@ -25,10 +31,49 @@ class AiEmailClassification {
     required this.status,
     required this.summary,
     this.evidenceQuote = '',
+    this.nextDeadline,
+    this.deadlineLabel,
+    this.meetingUrl,
+    this.recruiterName,
+    this.recruiterEmail,
+    this.portalUrl,
     required this.confidence,
   });
 
+  AiEmailClassification copyWith({
+    DateTime? nextDeadline,
+    String? deadlineLabel,
+    String? meetingUrl,
+    String? recruiterName,
+    String? recruiterEmail,
+    String? portalUrl,
+  }) {
+    return AiEmailClassification(
+      isJobEmail: isJobEmail,
+      company: company,
+      role: role,
+      status: status,
+      summary: summary,
+      evidenceQuote: evidenceQuote,
+      nextDeadline: nextDeadline ?? this.nextDeadline,
+      deadlineLabel: deadlineLabel ?? this.deadlineLabel,
+      meetingUrl: meetingUrl ?? this.meetingUrl,
+      recruiterName: recruiterName ?? this.recruiterName,
+      recruiterEmail: recruiterEmail ?? this.recruiterEmail,
+      portalUrl: portalUrl ?? this.portalUrl,
+      confidence: confidence,
+    );
+  }
+
   factory AiEmailClassification.fromJson(Map<String, dynamic> json) {
+    final deadlineStr = (json['deadlineIso'] as String? ?? '').trim();
+    final parsedDeadline =
+        deadlineStr.isNotEmpty ? DateTime.tryParse(deadlineStr)?.toLocal() : null;
+    String? cleanOpt(String key) {
+      final v = (json[key] as String? ?? '').trim();
+      return v.isEmpty ? null : v;
+    }
+
     return AiEmailClassification(
       isJobEmail: json['isJobEmail'] == true,
       company: (json['company'] as String? ?? '').trim(),
@@ -39,6 +84,12 @@ class AiEmailClassification {
               json['evidenceQuote'] as String? ??
               '')
           .trim(),
+      nextDeadline: parsedDeadline,
+      deadlineLabel: cleanOpt('deadlineLabel'),
+      meetingUrl: cleanOpt('meetingUrl'),
+      recruiterName: cleanOpt('recruiterName'),
+      recruiterEmail: cleanOpt('recruiterEmail'),
+      portalUrl: cleanOpt('portalUrl'),
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.8,
     );
   }
@@ -73,9 +124,10 @@ class AiClassifierService {
             'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
           );
         }
-        return _classifyWithGemini(email: email, apiKey: apiKey.trim());
+        final res = await _classifyWithGemini(email: email, apiKey: apiKey.trim());
+        return enrichWithEmailDetails(res, email);
       case AiProviderType.rulesOnly:
-        return classifyWithRules(email);
+        return enrichWithEmailDetails(classifyWithRules(email), email);
       case AiProviderType.chatgpt:
       case AiProviderType.claude:
       case AiProviderType.copilot:
@@ -109,9 +161,20 @@ class AiClassifierService {
             'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
           );
         }
-        return _classifyBatchWithGemini(emails: emails, apiKey: apiKey.trim());
+        final batch = await _classifyBatchWithGemini(
+          emails: emails,
+          apiKey: apiKey.trim(),
+        );
+        return {
+          for (final e in emails)
+            if (batch[e.id] != null)
+              e.id: enrichWithEmailDetails(batch[e.id]!, e),
+        };
       case AiProviderType.rulesOnly:
-        return {for (final e in emails) e.id: classifyWithRules(e)};
+        return {
+          for (final e in emails)
+            e.id: enrichWithEmailDetails(classifyWithRules(e), e),
+        };
       case AiProviderType.chatgpt:
       case AiProviderType.claude:
       case AiProviderType.copilot:
@@ -155,6 +218,12 @@ Analyze each email below and return ONLY a valid JSON array with one object per 
     "status": "applied" | "test" | "interview" | "offer" | "rejected",
     "summary": string,
     "evidence": string,
+    "deadlineIso": string,
+    "deadlineLabel": string,
+    "meetingUrl": string,
+    "recruiterName": string,
+    "recruiterEmail": string,
+    "portalUrl": string,
     "confidence": number
   }
 ]
@@ -173,6 +242,12 @@ Rules:
 - "role": job title if mentioned, otherwise "General Role".
 - "summary": max 12 words describing what happened.
 - "evidence": exact short sentence or line quoted from the email showing why it got that status (especially for rejections/interviews/offers), or "".
+- "deadlineIso": ISO-8601 date/time if an interview time or test deadline is given, else "".
+- "deadlineLabel": short label e.g. "Coding test due" or "Recruiter call", else "".
+- "meetingUrl": Zoom / Meet / Teams / assessment URL if present, else "".
+- "recruiterName": human recruiter name if mentioned, else "".
+- "recruiterEmail": recruiter email if not a noreply address, else "".
+- "portalUrl": applicant portal link (Workday, Greenhouse, Lever, etc.) if present, else "".
 
 Emails:
 $itemsBuffer
@@ -331,6 +406,12 @@ Analyze the email below and return ONLY valid JSON with these exact keys:
   "status": "applied" | "test" | "interview" | "offer" | "rejected",
   "summary": string,
   "evidence": string,
+  "deadlineIso": string,
+  "deadlineLabel": string,
+  "meetingUrl": string,
+  "recruiterName": string,
+  "recruiterEmail": string,
+  "portalUrl": string,
   "confidence": number
 }
 
@@ -347,6 +428,12 @@ Rules:
 - "role": job title if mentioned, otherwise "General Role".
 - "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
 - "evidence": copy one exact short sentence/line from the email proving this status (especially why it was rejected or invited), or "".
+- "deadlineIso": ISO-8601 date/time if an interview time or test deadline is given, else "".
+- "deadlineLabel": short label e.g. "Coding test due" or "Recruiter call", else "".
+- "meetingUrl": Zoom / Meet / Teams / assessment URL if present, else "".
+- "recruiterName": human recruiter name if mentioned, else "".
+- "recruiterEmail": recruiter email if not a noreply address, else "".
+- "portalUrl": applicant portal link (Workday, Greenhouse, Lever, etc.) if present, else "".
 - "confidence": 0.0 to 1.0.
 
 Email details:
@@ -557,5 +644,125 @@ Body: ${email.bodyText}
       return forMatch.group(1)!.trim();
     }
     return 'General Role';
+  }
+
+  /// Deterministically extracts meeting/assessment links, applicant portal URLs,
+  /// human recruiter contacts, and relative deadlines so both Gemini & Basic Mode
+  /// surface actionable details reliably without hallucinating links.
+  static AiEmailClassification enrichWithEmailDetails(
+    AiEmailClassification base,
+    GmailMessageData email,
+  ) {
+    if (!base.isJobEmail) return base;
+
+    final urlMatches = RegExp(
+      r'https?://[^\s<>")]+',
+      caseSensitive: false,
+    ).allMatches(email.bodyText).map((m) {
+      var u = m.group(0)!;
+      while (u.endsWith('.') || u.endsWith(',') || u.endsWith(';')) {
+        u = u.substring(0, u.length - 1);
+      }
+      return u;
+    }).toList();
+
+    String? detectedMeeting = base.meetingUrl;
+    String? detectedPortal = base.portalUrl;
+
+    for (final url in urlMatches) {
+      final lower = url.toLowerCase();
+      if (detectedMeeting == null &&
+          (lower.contains('zoom.us') ||
+              lower.contains('meet.google.com') ||
+              lower.contains('teams.microsoft.com') ||
+              lower.contains('webex.com') ||
+              lower.contains('hackerrank.com') ||
+              lower.contains('codility.com') ||
+              lower.contains('codesignal.com') ||
+              lower.contains('hirevue.com') ||
+              lower.contains('karat.com'))) {
+        detectedMeeting = url;
+      } else if (detectedPortal == null &&
+          (lower.contains('myworkdayjobs.com') ||
+              lower.contains('greenhouse.io') ||
+              lower.contains('lever.co') ||
+              lower.contains('ashbyhq.com') ||
+              lower.contains('smartrecruiters.com') ||
+              lower.contains('icims.com') ||
+              lower.contains('bamboohr.com') ||
+              lower.contains('taleo.net') ||
+              lower.contains('/candidate') ||
+              lower.contains('/application'))) {
+        detectedPortal = url;
+      }
+    }
+
+    String? detectedRecruiterEmail = base.recruiterEmail;
+    String? detectedRecruiterName = base.recruiterName;
+
+    final fromMatch = RegExp(
+      r'^(?:"?([^"<]+)"?\s*)?<?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})>?$',
+    ).firstMatch(email.from.trim());
+    if (fromMatch != null) {
+      final rawName = (fromMatch.group(1) ?? '').trim();
+      final rawEmail = (fromMatch.group(2) ?? '').trim();
+      final lowerEmail = rawEmail.toLowerCase();
+      final lowerName = rawName.toLowerCase();
+      final isAutomated = lowerEmail.contains('noreply') ||
+          lowerEmail.contains('no-reply') ||
+          lowerEmail.contains('donotreply') ||
+          lowerEmail.contains('do-not-reply') ||
+          lowerEmail.contains('notifications') ||
+          lowerEmail.startsWith('careers@') ||
+          lowerEmail.startsWith('jobs@') ||
+          lowerEmail.startsWith('talent@') ||
+          lowerEmail.startsWith('recruiting@') ||
+          lowerName.contains('recruiting team') ||
+          lowerName.contains('talent acquisition');
+
+      if (!isAutomated) {
+        detectedRecruiterEmail ??= rawEmail;
+        if (rawName.isNotEmpty &&
+            !rawName.toLowerCase().contains(base.company.toLowerCase())) {
+          detectedRecruiterName ??= rawName;
+        }
+      }
+    }
+
+    DateTime? detectedDeadline = base.nextDeadline;
+    String? detectedDeadlineLabel = base.deadlineLabel;
+
+    if (detectedDeadline == null &&
+        (base.status == JobStatus.test || base.status == JobStatus.interview)) {
+      final lowerBody = email.bodyText.toLowerCase();
+      final hoursMatch =
+          RegExp(r'within\s+(\d{1,3})\s+hours?').firstMatch(lowerBody);
+      final daysMatch =
+          RegExp(r'within\s+(\d{1,2})\s+days?').firstMatch(lowerBody);
+      if (hoursMatch != null) {
+        final h = int.tryParse(hoursMatch.group(1)!);
+        if (h != null && h > 0 && h <= 336) {
+          detectedDeadline = email.receivedAt.add(Duration(hours: h));
+          detectedDeadlineLabel ??=
+              base.status == JobStatus.test ? 'Assessment due' : 'Interview action';
+        }
+      } else if (daysMatch != null) {
+        final d = int.tryParse(daysMatch.group(1)!);
+        if (d != null && d > 0 && d <= 30) {
+          detectedDeadline = email.receivedAt.add(Duration(days: d));
+          detectedDeadlineLabel ??=
+              base.status == JobStatus.test ? 'Assessment due' : 'Reply deadline';
+        }
+      }
+    }
+
+    return base.copyWith(
+      nextDeadline: detectedDeadline,
+      deadlineLabel: detectedDeadlineLabel,
+      meetingUrl: detectedMeeting,
+      recruiterName: detectedRecruiterName,
+      recruiterEmail: detectedRecruiterEmail,
+      portalUrl: detectedPortal,
+    );
   }
 }

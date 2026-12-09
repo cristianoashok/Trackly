@@ -12,6 +12,7 @@ import '../models/job_application.dart';
 import '../services/ai_classifier_service.dart';
 import '../services/app_logger.dart';
 import '../services/auth_service.dart';
+import '../services/background_sync_service.dart';
 import '../services/drive_sync_service.dart';
 import '../services/gmail_service.dart';
 import '../services/job_scanner_service.dart';
@@ -134,7 +135,12 @@ class TracklyController extends ChangeNotifier {
   void _restartAutoScanTimer() {
     _autoScanTimer?.cancel();
     _autoScanTimer = null;
-    if (!autoScanEnabled || user == null || data.scanStartDate == null) {
+    final canRun = autoScanEnabled && user != null && data.scanStartDate != null;
+    BackgroundSyncService.schedulePeriodicScan(
+      enabled: canRun,
+      intervalMinutes: autoScanIntervalMinutes,
+    );
+    if (!canRun) {
       return;
     }
     _autoScanTimer = Timer.periodic(
@@ -158,6 +164,9 @@ class TracklyController extends ChangeNotifier {
     if (enabled != null) {
       autoScanEnabled = enabled;
       await _settings.saveAutoScanEnabled(enabled);
+      if (enabled) {
+        await BackgroundSyncService.requestNotificationPermission();
+      }
     }
     if (intervalMinutes != null) {
       autoScanIntervalMinutes = intervalMinutes.clamp(5, 1440);
@@ -454,6 +463,7 @@ class TracklyController extends ChangeNotifier {
         return ScanTriggerResult.completed;
       }
 
+      final previousJobs = List<JobApplication>.from(data.jobs);
       final result = await _scanner.runScan(
         accessToken: token,
         currentData: data,
@@ -473,6 +483,14 @@ class TracklyController extends ChangeNotifier {
 
       data = result.updatedData;
       await _settings.saveCloudData(data);
+
+      final notableUpdates = BackgroundSyncService.filterNotifiableUpdates(
+        previousJobs: previousJobs,
+        nextJobs: data.jobs,
+      );
+      if (notableUpdates.isNotEmpty) {
+        await BackgroundSyncService.notifyImportantUpdates(notableUpdates);
+      }
 
       var syncedDrive = false;
       try {
@@ -711,6 +729,14 @@ class TracklyController extends ChangeNotifier {
           : primary.latestNote,
       personalNotes: noteParts.join('\n\n'),
       isPriority: primary.isPriority || duplicate.isPriority,
+      companyDomain: primary.companyDomain ?? duplicate.companyDomain,
+      nextDeadline: primary.nextDeadline ?? duplicate.nextDeadline,
+      nextDeadlineLabel:
+          primary.nextDeadlineLabel ?? duplicate.nextDeadlineLabel,
+      meetingUrl: primary.meetingUrl ?? duplicate.meetingUrl,
+      recruiterName: primary.recruiterName ?? duplicate.recruiterName,
+      recruiterEmail: primary.recruiterEmail ?? duplicate.recruiterEmail,
+      portalUrl: primary.portalUrl ?? duplicate.portalUrl,
       sourceThreadId: primary.sourceThreadId ?? duplicate.sourceThreadId,
       lastEmailSubject: newerSource.lastEmailSubject ?? primary.lastEmailSubject,
       timeline: combinedTimeline,

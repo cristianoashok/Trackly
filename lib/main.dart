@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'services/app_logger.dart';
@@ -42,6 +43,35 @@ void main() {
   };
 
   runApp(const TracklyApp());
+}
+
+/// Headless entrypoint invoked periodically by Android WorkManager so new
+/// job updates and notifications arrive even when Trackly is closed.
+@pragma('vm:entry-point')
+Future<void> backgroundScanMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final controller = TracklyController();
+  var ok = true;
+  try {
+    await controller.initialize();
+    if (controller.user != null &&
+        controller.autoScanEnabled &&
+        controller.data.scanStartDate != null) {
+      await controller.scanEmails();
+    }
+  } catch (e) {
+    ok = false;
+    AppLogger.instance.error(
+      LogCategory.app,
+      'Background WorkManager scan error: $e',
+    );
+  } finally {
+    controller.dispose();
+    try {
+      await const MethodChannel('trackly/background_worker')
+          .invokeMethod<void>('finish', {'ok': ok});
+    } catch (_) {}
+  }
 }
 
 class TracklyApp extends StatefulWidget {

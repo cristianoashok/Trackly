@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/job_application.dart';
 import '../../services/company_info_service.dart';
@@ -60,6 +61,140 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
         _companyFuture = _companyService.fetchCompanyProfile(result.company);
       });
     }
+  }
+
+  Future<void> _openExternalLink(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' &&
+            uri.scheme != 'http' &&
+            uri.scheme != 'mailto')) {
+      return;
+    }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Widget _buildActionableLinksCard(JobApplication job, DateFormat dateFmt) {
+    final hasDeadline =
+        job.nextDeadline != null || (job.nextDeadlineLabel ?? '').isNotEmpty;
+    final hasMeeting = (job.meetingUrl ?? '').isNotEmpty;
+    final hasRecruiter = (job.recruiterName ?? '').isNotEmpty ||
+        (job.recruiterEmail ?? '').isNotEmpty;
+    final hasPortal = (job.portalUrl ?? '').isNotEmpty;
+
+    if (!hasDeadline && !hasMeeting && !hasRecruiter && !hasPortal) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: Theme.of(context)
+            .colorScheme
+            .primaryContainer
+            .withValues(alpha: 0.30),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.link_rounded, size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    'Deadlines, Recruiter & Links',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                ],
+              ),
+              if (hasDeadline) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.event_rounded, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        [
+                          if ((job.nextDeadlineLabel ?? '').isNotEmpty)
+                            job.nextDeadlineLabel!,
+                          if (job.nextDeadline != null)
+                            dateFmt.format(job.nextDeadline!),
+                        ].join(' • '),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (hasRecruiter) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.person_outline_rounded, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        [
+                          if ((job.recruiterName ?? '').isNotEmpty)
+                            job.recruiterName!,
+                          if ((job.recruiterEmail ?? '').isNotEmpty)
+                            job.recruiterEmail!,
+                        ].join(' • '),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (hasMeeting ||
+                  (job.recruiterEmail ?? '').isNotEmpty ||
+                  hasPortal) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (hasMeeting)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _openExternalLink(job.meetingUrl!),
+                        icon: const Icon(Icons.video_call_outlined, size: 18),
+                        label: const Text('Open Test / Call'),
+                      ),
+                    if ((job.recruiterEmail ?? '').isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () => _openExternalLink(
+                          'mailto:${job.recruiterEmail!}',
+                        ),
+                        icon: const Icon(Icons.mail_outline_rounded, size: 18),
+                        label: const Text('Email Recruiter'),
+                      ),
+                    if (hasPortal)
+                      OutlinedButton.icon(
+                        onPressed: () => _openExternalLink(job.portalUrl!),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: const Text('Open Portal'),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildAboutCompanyCard(String companyName) {
@@ -353,6 +488,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                     },
                   ),
                   const SizedBox(height: 16),
+                  _buildActionableLinksCard(liveJob, dateFmt),
                   _buildAboutCompanyCard(liveJob.company),
                   const SizedBox(height: 20),
                   Text(

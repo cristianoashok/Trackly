@@ -677,8 +677,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Auto-scan inbox & sync Drive'),
               subtitle: Text(
                 ctrl.autoScanEnabled
-                    ? 'Runs automatically every $currentMinutes minutes while Trackly is open.'
-                    : 'Off — scan runs only when you tap Scan or pull down to refresh.',
+                    ? 'Runs every $currentMinutes min (plus Android background alerts every >=15m even when closed).'
+                    : 'Off — scan runs only when you tap Scan.',
               ),
               value: ctrl.autoScanEnabled,
               onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),

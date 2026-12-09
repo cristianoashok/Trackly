@@ -18,6 +18,7 @@ import 'package:trackly/services/job_scanner_service.dart';
 import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
+import 'package:trackly/ui/screens/insights_screen.dart';
 import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
 import 'package:trackly/ui/screens/trash_bin_screen.dart';
@@ -908,5 +909,99 @@ void main() {
     );
     expect(deleted, isTrue);
     expect(deletedCalled, isTrue);
+  });
+
+  testWidgets('InsightsScreen renders response stats, funnel, and upcoming deadlines & links',
+      (WidgetTester tester) async {
+    final now = DateTime(2026, 12, 9);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'j1',
+            company: 'Stripe',
+            role: 'Ops Analyst',
+            status: JobStatus.interview,
+            appliedDate: now.subtract(const Duration(days: 3)),
+            lastUpdated: now,
+            latestNote: 'Zoom call scheduled',
+            isPriority: true,
+            nextDeadline: now.add(const Duration(days: 2)),
+            nextDeadlineLabel: 'Recruiter interview',
+            meetingUrl: 'https://zoom.us/j/123456',
+          ),
+          JobApplication(
+            id: 'j2',
+            company: 'Acme',
+            role: 'Support',
+            status: JobStatus.applied,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Applied',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: InsightsScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Stats & Deadlines'), findsOneWidget);
+    expect(find.text('50%'), findsNWidgets(2)); // 50% response rate & 50% interview+ rate
+    expect(find.text('Upcoming Deadlines & Calls (1)'), findsOneWidget);
+    expect(find.textContaining('Stripe • Recruiter interview'), findsOneWidget);
+    expect(find.text('Open'), findsOneWidget);
+  });
+
+  testWidgets('JobDetailSheet displays Deadlines, Recruiter & Links action card',
+      (WidgetTester tester) async {
+    final now = DateTime(2026, 12, 9);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'j1',
+            company: 'Stripe',
+            role: 'Ops Analyst',
+            status: JobStatus.interview,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Recruiter call',
+            nextDeadline: now.add(const Duration(days: 1)),
+            nextDeadlineLabel: 'Recruiter screen',
+            meetingUrl: 'https://meet.google.com/abc-defg-hij',
+            recruiterName: 'Alex Rivera',
+            recruiterEmail: 'alex@stripe.com',
+            portalUrl: 'https://boards.greenhouse.io/stripe/jobs/1',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: JobDetailSheet(
+            job: controller.data.jobs.first,
+            controller: controller,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Deadlines, Recruiter & Links'), findsOneWidget);
+    expect(find.textContaining('Alex Rivera • alex@stripe.com'), findsOneWidget);
+    expect(find.text('Open Test / Call'), findsOneWidget);
+    expect(find.text('Email Recruiter'), findsOneWidget);
+    expect(find.text('Open Portal'), findsOneWidget);
   });
 }

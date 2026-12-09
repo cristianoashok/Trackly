@@ -318,6 +318,12 @@ class JobScannerService {
                   result.company,
                   emailFrom: email.from,
                 ),
+                nextDeadline: result.nextDeadline,
+                nextDeadlineLabel: result.deadlineLabel,
+                meetingUrl: result.meetingUrl,
+                recruiterName: result.recruiterName,
+                recruiterEmail: result.recruiterEmail,
+                portalUrl: result.portalUrl,
                 sourceThreadId: email.threadId,
                 lastEmailSubject: email.subject,
                 timeline: [
@@ -476,6 +482,13 @@ class JobScannerService {
             existing.company,
             emailFrom: email.from,
           ),
+      nextDeadline: classification.nextDeadline ?? existing.nextDeadline,
+      nextDeadlineLabel:
+          classification.deadlineLabel ?? existing.nextDeadlineLabel,
+      meetingUrl: classification.meetingUrl ?? existing.meetingUrl,
+      recruiterName: classification.recruiterName ?? existing.recruiterName,
+      recruiterEmail: classification.recruiterEmail ?? existing.recruiterEmail,
+      portalUrl: classification.portalUrl ?? existing.portalUrl,
       sourceThreadId: existing.sourceThreadId ?? email.threadId,
       lastEmailSubject:
           isNewerEmail ? email.subject : existing.lastEmailSubject,

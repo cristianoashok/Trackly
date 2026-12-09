@@ -142,6 +142,12 @@ class JobApplication {
   final bool isPriority;
   final DateTime? deletedAt;
   final String? companyDomain;
+  final DateTime? nextDeadline;
+  final String? nextDeadlineLabel;
+  final String? meetingUrl;
+  final String? recruiterName;
+  final String? recruiterEmail;
+  final String? portalUrl;
   final String? sourceThreadId;
   final String? lastEmailSubject;
   final List<JobTimelineEvent> timeline;
@@ -158,6 +164,12 @@ class JobApplication {
     this.isPriority = false,
     this.deletedAt,
     this.companyDomain,
+    this.nextDeadline,
+    this.nextDeadlineLabel,
+    this.meetingUrl,
+    this.recruiterName,
+    this.recruiterEmail,
+    this.portalUrl,
     this.sourceThreadId,
     this.lastEmailSubject,
     this.timeline = const [],
@@ -176,6 +188,12 @@ class JobApplication {
     DateTime? deletedAt,
     bool clearDeletedAt = false,
     String? companyDomain,
+    DateTime? nextDeadline,
+    String? nextDeadlineLabel,
+    String? meetingUrl,
+    String? recruiterName,
+    String? recruiterEmail,
+    String? portalUrl,
     String? sourceThreadId,
     String? lastEmailSubject,
     List<JobTimelineEvent>? timeline,
@@ -192,6 +210,12 @@ class JobApplication {
       isPriority: isPriority ?? this.isPriority,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
       companyDomain: companyDomain ?? this.companyDomain,
+      nextDeadline: nextDeadline ?? this.nextDeadline,
+      nextDeadlineLabel: nextDeadlineLabel ?? this.nextDeadlineLabel,
+      meetingUrl: meetingUrl ?? this.meetingUrl,
+      recruiterName: recruiterName ?? this.recruiterName,
+      recruiterEmail: recruiterEmail ?? this.recruiterEmail,
+      portalUrl: portalUrl ?? this.portalUrl,
       sourceThreadId: sourceThreadId ?? this.sourceThreadId,
       lastEmailSubject: lastEmailSubject ?? this.lastEmailSubject,
       timeline: timeline ?? this.timeline,
@@ -223,6 +247,12 @@ class JobApplication {
           : older.personalNotes,
       isPriority: isPriority || other.isPriority,
       companyDomain: newer.companyDomain ?? older.companyDomain,
+      nextDeadline: newer.nextDeadline ?? older.nextDeadline,
+      nextDeadlineLabel: newer.nextDeadlineLabel ?? older.nextDeadlineLabel,
+      meetingUrl: newer.meetingUrl ?? older.meetingUrl,
+      recruiterName: newer.recruiterName ?? older.recruiterName,
+      recruiterEmail: newer.recruiterEmail ?? older.recruiterEmail,
+      portalUrl: newer.portalUrl ?? older.portalUrl,
       sourceThreadId: newer.sourceThreadId ?? older.sourceThreadId,
       timeline: sortedTimeline,
     );
@@ -303,6 +333,18 @@ class JobApplication {
         if (deletedAt != null) 'deletedAt': deletedAt!.toUtc().toIso8601String(),
         if (companyDomain != null && companyDomain!.isNotEmpty)
           'companyDomain': companyDomain,
+        if (nextDeadline != null)
+          'nextDeadline': nextDeadline!.toUtc().toIso8601String(),
+        if (nextDeadlineLabel != null && nextDeadlineLabel!.isNotEmpty)
+          'nextDeadlineLabel': nextDeadlineLabel,
+        if (meetingUrl != null && meetingUrl!.isNotEmpty)
+          'meetingUrl': meetingUrl,
+        if (recruiterName != null && recruiterName!.isNotEmpty)
+          'recruiterName': recruiterName,
+        if (recruiterEmail != null && recruiterEmail!.isNotEmpty)
+          'recruiterEmail': recruiterEmail,
+        if (portalUrl != null && portalUrl!.isNotEmpty)
+          'portalUrl': portalUrl,
         if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
         if (lastEmailSubject != null) 'lastEmailSubject': lastEmailSubject,
         'timeline': timeline.map((e) => e.toJson()).toList(),
@@ -327,6 +369,13 @@ class JobApplication {
       deletedAt:
           DateTime.tryParse(json['deletedAt'] as String? ?? '')?.toLocal(),
       companyDomain: json['companyDomain'] as String?,
+      nextDeadline:
+          DateTime.tryParse(json['nextDeadline'] as String? ?? '')?.toLocal(),
+      nextDeadlineLabel: json['nextDeadlineLabel'] as String?,
+      meetingUrl: json['meetingUrl'] as String?,
+      recruiterName: json['recruiterName'] as String?,
+      recruiterEmail: json['recruiterEmail'] as String?,
+      portalUrl: json['portalUrl'] as String?,
       sourceThreadId: json['sourceThreadId'] as String?,
       lastEmailSubject: json['lastEmailSubject'] as String?,
       timeline: rawTimeline

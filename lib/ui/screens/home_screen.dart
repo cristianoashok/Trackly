@@ -7,6 +7,7 @@ import '../widgets/company_logo_avatar.dart';
 import '../widgets/first_scan_dialog.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/status_pill.dart';
+import 'insights_screen.dart';
 import 'settings_screen.dart';
 
 enum JobSortOption {
@@ -76,6 +77,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openInsights() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => InsightsScreen(controller: widget.controller),
       ),
     );
   }
@@ -409,6 +418,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             size: 18),
                         label: Text(isNarrow ? 'Scan' : 'Scan Emails'),
                       ),
+              ),
+              IconButton(
+                tooltip: 'Stats & Deadlines',
+                onPressed: _openInsights,
+                icon: const Icon(Icons.insights_rounded),
               ),
               IconButton(
                 tooltip: 'Settings',

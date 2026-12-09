@@ -8,6 +8,7 @@ import 'package:trackly/models/app_data.dart';
 import 'package:trackly/models/email_fingerprint.dart';
 import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/ai_classifier_service.dart';
+import 'package:trackly/services/background_sync_service.dart';
 import 'package:trackly/services/gmail_service.dart';
 import 'package:trackly/services/job_scanner_service.dart';
 
@@ -581,6 +582,87 @@ void main() {
       expect(savedCheckpoint, isNotNull);
       expect(savedCheckpoint!.fingerprints.length, 3);
       expect(savedCheckpoint!.jobs, isNotEmpty);
+    });
+
+    test('enrichWithEmailDetails extracts deadline, meeting link, recruiter, and portal URL', () {
+      final received = DateTime(2026, 12, 8, 10, 0);
+      final email = GmailMessageData(
+        id: 'm_details',
+        threadId: 't_details',
+        subject: 'Shopify Assessment & Recruiter Intro',
+        from: 'Sarah Chen <sarah.chen@shopify.com>',
+        snippet: 'Complete HackerRank within 72 hours',
+        bodyText:
+            'Hi there, please complete your HackerRank test within 72 hours at '
+            'https://www.hackerrank.com/test/abc123 and track status on '
+            'https://boards.greenhouse.io/shopify/jobs/12345.',
+        receivedAt: received,
+        internalDateMs: received.millisecondsSinceEpoch.toString(),
+      );
+
+      final enriched = AiClassifierService.enrichWithEmailDetails(
+        const AiEmailClassification(
+          isJobEmail: true,
+          company: 'Shopify',
+          role: 'Support Analyst',
+          status: JobStatus.test,
+          summary: 'Assessment invitation received',
+          confidence: 0.9,
+        ),
+        email,
+      );
+
+      expect(enriched.meetingUrl, 'https://www.hackerrank.com/test/abc123');
+      expect(enriched.portalUrl, 'https://boards.greenhouse.io/shopify/jobs/12345');
+      expect(enriched.recruiterName, 'Sarah Chen');
+      expect(enriched.recruiterEmail, 'sarah.chen@shopify.com');
+      expect(enriched.nextDeadline, received.add(const Duration(hours: 72)));
+      expect(enriched.deadlineLabel, 'Assessment due');
+    });
+
+    test('BackgroundSyncService filters Interview, Test, Offer, and Priority Rejected alerts', () {
+      final now = DateTime(2026, 12, 8);
+      final oldJobs = [
+        JobApplication(
+          id: 'j_applied',
+          company: 'Acme',
+          role: 'PM',
+          status: JobStatus.applied,
+          appliedDate: now,
+          lastUpdated: now,
+          latestNote: 'Applied',
+        ),
+        JobApplication(
+          id: 'j_prio',
+          company: 'BlackRock',
+          role: 'Associate',
+          status: JobStatus.applied,
+          appliedDate: now,
+          lastUpdated: now,
+          latestNote: 'Applied',
+          isPriority: true,
+        ),
+      ];
+      final newJobs = [
+        oldJobs[0].copyWith(status: JobStatus.rejected), // non-priority rejection -> ignored
+        oldJobs[1].copyWith(status: JobStatus.rejected), // priority rejection -> alert!
+        JobApplication(
+          id: 'j_new_int',
+          company: 'Stripe',
+          role: 'Ops',
+          status: JobStatus.interview,
+          appliedDate: now,
+          lastUpdated: now,
+          latestNote: 'Interview call',
+        ),
+      ];
+
+      final notable = BackgroundSyncService.filterNotifiableUpdates(
+        previousJobs: oldJobs,
+        nextJobs: newJobs,
+      );
+      expect(notable.map((j) => j.id), containsAll(['j_prio', 'j_new_int']));
+      expect(notable.map((j) => j.id), isNot(contains('j_applied')));
     });
   });
 }
