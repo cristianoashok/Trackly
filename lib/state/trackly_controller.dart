@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -59,10 +60,22 @@ class TracklyController extends ChangeNotifier {
   bool isSigningIn = false;
   bool isSyncing = false;
   bool isScanning = false;
+  bool isStoppingScan = false;
+  bool autoScanEnabled = false;
+  int autoScanIntervalMinutes = 30;
   ScanProgress? scanProgress;
   DateTime? lastSyncedAt;
   String? statusMessage;
   String? errorMessage;
+
+  bool _scanCancelRequested = false;
+  Timer? _autoScanTimer;
+
+  @override
+  void dispose() {
+    _autoScanTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> initialize() async {
     data = await _settings.loadCloudData();
@@ -73,6 +86,8 @@ class TracklyController extends ChangeNotifier {
     googleClientId = await _settings.loadGoogleClientId();
     googleClientSecret = await _settings.loadGoogleClientSecret();
     copilotEndpoint = await _settings.loadCopilotEndpoint();
+    autoScanEnabled = await _settings.loadAutoScanEnabled();
+    autoScanIntervalMinutes = await _settings.loadAutoScanMinutes();
     AppLogger.instance.deepLoggingEnabled =
         await _settings.loadDeepLoggingEnabled();
     user = await _auth.restoreSignedInUser();
@@ -80,7 +95,7 @@ class TracklyController extends ChangeNotifier {
     AppLogger.instance.info(
       LogCategory.app,
       'Trackly initialized (jobs=${data.jobs.length}, fingerprints=${data.fingerprints.length}, '
-      'signedIn=${user != null}, ai=${selectedProvider.name})',
+      'signedIn=${user != null}, ai=${selectedProvider.name}, autoScan=$autoScanEnabled/${autoScanIntervalMinutes}m)',
     );
 
     isInitialized = true;
@@ -89,6 +104,7 @@ class TracklyController extends ChangeNotifier {
     if (user != null) {
       await syncWithDrive(silent: true);
     }
+    _restartAutoScanTimer();
   }
 
   String get activeApiKey => apiKeys[selectedProvider] ?? '';
@@ -108,6 +124,53 @@ class TracklyController extends ChangeNotifier {
   void clearMessages() {
     statusMessage = null;
     errorMessage = null;
+    notifyListeners();
+  }
+
+  void _restartAutoScanTimer() {
+    _autoScanTimer?.cancel();
+    _autoScanTimer = null;
+    if (!autoScanEnabled || user == null || data.scanStartDate == null) {
+      return;
+    }
+    _autoScanTimer = Timer.periodic(
+      Duration(minutes: autoScanIntervalMinutes),
+      (_) {
+        if (!isScanning &&
+            !isSigningIn &&
+            user != null &&
+            data.scanStartDate != null) {
+          AppLogger.instance.info(
+            LogCategory.gmail,
+            'Running scheduled auto-scan (${autoScanIntervalMinutes}m interval)...',
+          );
+          scanEmails();
+        }
+      },
+    );
+  }
+
+  Future<void> setAutoScan({bool? enabled, int? intervalMinutes}) async {
+    if (enabled != null) {
+      autoScanEnabled = enabled;
+      await _settings.saveAutoScanEnabled(enabled);
+    }
+    if (intervalMinutes != null) {
+      autoScanIntervalMinutes = intervalMinutes.clamp(5, 1440);
+      await _settings.saveAutoScanMinutes(autoScanIntervalMinutes);
+    }
+    _restartAutoScanTimer();
+    notifyListeners();
+  }
+
+  void stopScan() {
+    if (!isScanning || isStoppingScan) return;
+    _scanCancelRequested = true;
+    isStoppingScan = true;
+    AppLogger.instance.info(
+      LogCategory.gmail,
+      'Stop scan requested by user; saving checked emails...',
+    );
     notifyListeners();
   }
 
@@ -192,6 +255,7 @@ class TracklyController extends ChangeNotifier {
       statusMessage = 'Signed in as ${user!.email}. Syncing Google Drive...';
       notifyListeners();
       await syncWithDrive(silent: false);
+      _restartAutoScanTimer();
     } catch (e) {
       AppLogger.instance.error(LogCategory.oauth, 'signInWithGoogle failed: $e');
       errorMessage = e.toString().replaceFirst('Exception: ', '');
@@ -203,6 +267,8 @@ class TracklyController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _autoScanTimer?.cancel();
+    _autoScanTimer = null;
     await _auth.signOut();
     user = null;
     lastSyncedAt = null;
@@ -258,6 +324,7 @@ class TracklyController extends ChangeNotifier {
       updatedAt: DateTime.now(),
     );
     await _settings.saveCloudData(data);
+    _restartAutoScanTimer();
     notifyListeners();
     await syncWithDrive(silent: true);
   }
@@ -301,6 +368,8 @@ class TracklyController extends ChangeNotifier {
     }
 
     isScanning = true;
+    isStoppingScan = false;
+    _scanCancelRequested = false;
     errorMessage = null;
     statusMessage = null;
     scanProgress = const ScanProgress(message: 'Syncing Drive memory first...');
@@ -332,11 +401,17 @@ class TracklyController extends ChangeNotifier {
         // Proceed with local data if initial pull fails; we'll still try upload after.
       }
 
+      if (_scanCancelRequested) {
+        statusMessage = 'Scan stopped.';
+        return ScanTriggerResult.completed;
+      }
+
       final result = await _scanner.runScan(
         accessToken: token,
         currentData: data,
         aiProvider: selectedProvider,
         apiKey: activeApiKey,
+        isCancelled: () => _scanCancelRequested,
         onProgress: (progress) {
           scanProgress = progress;
           notifyListeners();
@@ -373,14 +448,25 @@ class TracklyController extends ChangeNotifier {
             '• Skipped ${result.skippedFingerprinted} fingerprinted.'
           : 'Scan complete (${result.jobsAdded} added, ${result.jobsUpdated} updated). '
             'Saved on device; Drive sync will retry next time.';
+      _restartAutoScanTimer();
       return ScanTriggerResult.completed;
     } on AiConfigurationException catch (e) {
       AppLogger.instance.warn(LogCategory.ai, e.message);
       errorMessage = e.message;
       return ScanTriggerResult.failed;
     } on ScanInterruptedException catch (e) {
-      AppLogger.instance.error(LogCategory.gmail, 'scanEmails interrupted: ${e.cause}');
       await syncWithDrive(silent: true);
+      if (e.cause is ScanCancelledException) {
+        AppLogger.instance.info(
+          LogCategory.gmail,
+          'Scan stopped cleanly (${e.jobsAdded} added, ${e.jobsUpdated} updated, ${e.newlyFingerprinted} checked).',
+        );
+        statusMessage =
+            'Scan stopped (${e.jobsAdded} added, ${e.jobsUpdated} updated, '
+            '${e.newlyFingerprinted} checked). Saved & synced with Drive.';
+        return ScanTriggerResult.completed;
+      }
+      AppLogger.instance.error(LogCategory.gmail, 'scanEmails interrupted: ${e.cause}');
       final isRateLimit = e.cause is GmailRateLimitException ||
           e.cause.toString().toLowerCase().contains('ratelimit') ||
           e.cause.toString().toLowerCase().contains('quota exceeded');
@@ -404,6 +490,8 @@ class TracklyController extends ChangeNotifier {
     } finally {
       await _setKeepScreenOn(false);
       isScanning = false;
+      isStoppingScan = false;
+      _scanCancelRequested = false;
       scanProgress = null;
       notifyListeners();
     }
@@ -574,6 +662,7 @@ class TracklyController extends ChangeNotifier {
           ? newerSource.latestNote
           : primary.latestNote,
       personalNotes: noteParts.join('\n\n'),
+      isPriority: primary.isPriority || duplicate.isPriority,
       sourceThreadId: primary.sourceThreadId ?? duplicate.sourceThreadId,
       lastEmailSubject: newerSource.lastEmailSubject ?? primary.lastEmailSubject,
       timeline: combinedTimeline,
@@ -607,6 +696,30 @@ class TracklyController extends ChangeNotifier {
     );
     await _settings.saveCloudData(data);
     statusMessage = 'Merged duplicate into ${mergedJob.company}.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> toggleJobPriority(String jobId) async {
+    final now = DateTime.now();
+    String? companyName;
+    var nextPriority = false;
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId) return job;
+      nextPriority = !job.isPriority;
+      companyName = job.company;
+      return job.copyWith(
+        isPriority: nextPriority,
+        lastUpdated: now,
+      );
+    }).toList();
+    if (companyName == null) return;
+
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = nextPriority
+        ? 'Marked $companyName as Priority.'
+        : 'Removed $companyName from Priority.';
     notifyListeners();
     await syncWithDrive(silent: true);
   }

@@ -37,13 +37,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
   }
 
   Future<void> _showEditDialog(JobApplication liveJob) async {
-    final result = await showDialog<({String company, String role})>(
-      context: context,
-      builder: (_) => _EditJobDetailsDialog(
-        initialCompany: liveJob.company,
-        initialRole: liveJob.role,
-      ),
-    );
+    final result = await showEditJobDetailsDialog(context, liveJob);
     if (result == null || !mounted) return;
     await widget.controller.updateJobDetails(
       jobId: liveJob.id,
@@ -53,17 +47,10 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
   }
 
   Future<void> _showMergeDialog(JobApplication liveJob) async {
-    final otherJobs = widget.controller.data.jobs
-        .where((j) => j.id != liveJob.id)
-        .toList();
-    if (otherJobs.isEmpty) return;
-
-    final duplicate = await showDialog<JobApplication>(
-      context: context,
-      builder: (_) => _MergeDuplicateDialog(
-        primaryJob: liveJob,
-        candidates: otherJobs,
-      ),
+    final duplicate = await showMergeDuplicateDialog(
+      context,
+      primaryJob: liveJob,
+      allJobs: widget.controller.data.jobs,
     );
     if (duplicate == null || !mounted) return;
     await widget.controller.mergeJobs(
@@ -130,6 +117,19 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                   ),
                             ),
                           ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: liveJob.isPriority
+                            ? 'Remove Priority'
+                            : 'Mark as Priority',
+                        onPressed: () =>
+                            widget.controller.toggleJobPriority(liveJob.id),
+                        icon: Icon(
+                          liveJob.isPriority
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                          color: liveJob.isPriority ? Colors.amber.shade700 : null,
                         ),
                       ),
                       IconButton(
@@ -334,20 +334,52 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
   }
 }
 
-class _EditJobDetailsDialog extends StatefulWidget {
+/// Opens a shared dialog to edit [job]'s company and role.
+Future<({String company, String role})?> showEditJobDetailsDialog(
+  BuildContext context,
+  JobApplication job,
+) {
+  return showDialog<({String company, String role})>(
+    context: context,
+    builder: (_) => EditJobDetailsDialog(
+      initialCompany: job.company,
+      initialRole: job.role,
+    ),
+  );
+}
+
+/// Opens a shared dialog to pick a duplicate entry to merge into [primaryJob].
+Future<JobApplication?> showMergeDuplicateDialog(
+  BuildContext context, {
+  required JobApplication primaryJob,
+  required List<JobApplication> allJobs,
+}) {
+  final otherJobs = allJobs.where((j) => j.id != primaryJob.id).toList();
+  if (otherJobs.isEmpty) return Future.value(null);
+  return showDialog<JobApplication>(
+    context: context,
+    builder: (_) => MergeDuplicateDialog(
+      primaryJob: primaryJob,
+      candidates: otherJobs,
+    ),
+  );
+}
+
+class EditJobDetailsDialog extends StatefulWidget {
   final String initialCompany;
   final String initialRole;
 
-  const _EditJobDetailsDialog({
+  const EditJobDetailsDialog({
+    super.key,
     required this.initialCompany,
     required this.initialRole,
   });
 
   @override
-  State<_EditJobDetailsDialog> createState() => _EditJobDetailsDialogState();
+  State<EditJobDetailsDialog> createState() => _EditJobDetailsDialogState();
 }
 
-class _EditJobDetailsDialogState extends State<_EditJobDetailsDialog> {
+class _EditJobDetailsDialogState extends State<EditJobDetailsDialog> {
   late final TextEditingController _companyController;
   late final TextEditingController _roleController;
   String? _errorText;
@@ -424,20 +456,21 @@ class _EditJobDetailsDialogState extends State<_EditJobDetailsDialog> {
   }
 }
 
-class _MergeDuplicateDialog extends StatefulWidget {
+class MergeDuplicateDialog extends StatefulWidget {
   final JobApplication primaryJob;
   final List<JobApplication> candidates;
 
-  const _MergeDuplicateDialog({
+  const MergeDuplicateDialog({
+    super.key,
     required this.primaryJob,
     required this.candidates,
   });
 
   @override
-  State<_MergeDuplicateDialog> createState() => _MergeDuplicateDialogState();
+  State<MergeDuplicateDialog> createState() => _MergeDuplicateDialogState();
 }
 
-class _MergeDuplicateDialogState extends State<_MergeDuplicateDialog> {
+class _MergeDuplicateDialogState extends State<MergeDuplicateDialog> {
   final _filterController = TextEditingController();
   String _query = '';
 

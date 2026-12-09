@@ -3,11 +3,11 @@
 ## Completed
 - [x] **1-click Google Sign-In & hidden OAuth credentials** — Bundled OAuth support via `--dart-define-from-file=secrets/dart_defines.json` (plus Android Studio / VS Code run configs), zero OAuth fields in Settings, and write-only user-selected AI API keys.
 - [x] **Option B codebase & legal prep** — Public `/docs` pages (Homepage, Privacy Policy, Terms), in-app Privacy links, and Cloudflare OAuth token-broker template (`deploy/cloudflare_oauth_worker.js`).
-- [x] **Better job list controls & auto Drive sync** — Edit company/role, merge duplicate job cards safely across Drive sync (tombstones), sort options (Latest Update, Date Applied, Company A–Z, Active First), and automatic Google Drive sync on every email scan (plus swipe-down scan + Drive refresh).
+- [x] **Better job list controls & auto Drive sync** — Edit company/role, merge duplicate job cards safely across Drive sync (tombstones), sort options (Latest Update, Priority First, Active First, Date Applied, Company A–Z), and automatic Google Drive sync on every email scan.
+- [x] **Auto-scan, Stop Scan, Priority tracking & Front List redesign** — Top Scan/Stop toggle preserving progress, configurable Auto-Scan interval in minutes, Priority filter tab (keeping rejected priority alerts visible), card-tap quick action popup (Priority, Delete, Edit, Merge, Timeline), cleaner card layout, and removed manual Add Job / Drive icon clutter.
 
 ## Up Next (Polish App First)
 - [ ] **Full accuracy review** — Check all 34+ scanned job applications to fine-tune any missed replies, statuses, or company-name edge cases.
-- [ ] **Auto-scan & UI polish** — Optional auto-scan on app open, smoother feedback, and narrow/desktop layout refinements.
 - [ ] **Wire additional AI providers** — Connect **ChatGPT (OpenAI)**, **Claude (Anthropic)**, and **Copilot (GitHub Models / Azure OpenAI)** alongside Google Gemini.
 - [ ] **Error analogy — anticipate potential app errors** — Audit what errors we could anticipate across the app (network drops, token expiry, Drive merge conflicts, Gmail/AI quota limits, malformed emails, background interrupts) and harden recovery & messages.
 - [ ] **Enable Web version** — Wire Google Sign-In for Flutter Web (Chrome/Edge) so Trackly runs seamlessly in a browser too.

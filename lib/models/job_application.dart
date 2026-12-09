@@ -134,6 +134,7 @@ class JobApplication {
   final DateTime lastUpdated;
   final String latestNote;
   final String personalNotes;
+  final bool isPriority;
   final String? sourceThreadId;
   final String? lastEmailSubject;
   final List<JobTimelineEvent> timeline;
@@ -147,6 +148,7 @@ class JobApplication {
     required this.lastUpdated,
     required this.latestNote,
     this.personalNotes = '',
+    this.isPriority = false,
     this.sourceThreadId,
     this.lastEmailSubject,
     this.timeline = const [],
@@ -161,6 +163,7 @@ class JobApplication {
     DateTime? lastUpdated,
     String? latestNote,
     String? personalNotes,
+    bool? isPriority,
     String? sourceThreadId,
     String? lastEmailSubject,
     List<JobTimelineEvent>? timeline,
@@ -174,6 +177,7 @@ class JobApplication {
       lastUpdated: lastUpdated ?? this.lastUpdated,
       latestNote: latestNote ?? this.latestNote,
       personalNotes: personalNotes ?? this.personalNotes,
+      isPriority: isPriority ?? this.isPriority,
       sourceThreadId: sourceThreadId ?? this.sourceThreadId,
       lastEmailSubject: lastEmailSubject ?? this.lastEmailSubject,
       timeline: timeline ?? this.timeline,
@@ -203,6 +207,7 @@ class JobApplication {
       personalNotes: newer.personalNotes.isNotEmpty
           ? newer.personalNotes
           : older.personalNotes,
+      isPriority: isPriority || other.isPriority,
       sourceThreadId: newer.sourceThreadId ?? older.sourceThreadId,
       timeline: sortedTimeline,
     );
@@ -217,6 +222,7 @@ class JobApplication {
         'lastUpdated': lastUpdated.toUtc().toIso8601String(),
         'latestNote': latestNote,
         'personalNotes': personalNotes,
+        if (isPriority) 'isPriority': true,
         if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
         if (lastEmailSubject != null) 'lastEmailSubject': lastEmailSubject,
         'timeline': timeline.map((e) => e.toJson()).toList(),
@@ -237,6 +243,7 @@ class JobApplication {
               DateTime.now(),
       latestNote: json['latestNote'] as String? ?? '',
       personalNotes: json['personalNotes'] as String? ?? '',
+      isPriority: json['isPriority'] == true,
       sourceThreadId: json['sourceThreadId'] as String?,
       lastEmailSubject: json['lastEmailSubject'] as String?,
       timeline: rawTimeline

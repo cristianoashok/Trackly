@@ -19,6 +19,8 @@ class SettingsService {
   static const _keyUserName = 'userName';
   static const _keyDriveFileId = 'driveFileId';
   static const _keyDeepLogging = 'deepLoggingEnabled';
+  static const _keyAutoScanEnabled = 'autoScanEnabled';
+  static const _keyAutoScanMinutes = 'autoScanIntervalMinutes';
 
   Map<String, dynamic>? _cache;
 
@@ -182,6 +184,30 @@ class SettingsService {
   Future<void> saveDeepLoggingEnabled(bool enabled) async {
     final map = Map<String, dynamic>.from(await _loadMap());
     map[_keyDeepLogging] = enabled;
+    await _saveMap(map);
+  }
+
+  Future<bool> loadAutoScanEnabled() async {
+    final map = await _loadMap();
+    return map[_keyAutoScanEnabled] as bool? ?? false;
+  }
+
+  Future<void> saveAutoScanEnabled(bool enabled) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyAutoScanEnabled] = enabled;
+    await _saveMap(map);
+  }
+
+  Future<int> loadAutoScanMinutes() async {
+    final map = await _loadMap();
+    final val = map[_keyAutoScanMinutes];
+    if (val is int && val >= 5) return val;
+    return 30;
+  }
+
+  Future<void> saveAutoScanMinutes(int minutes) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyAutoScanMinutes] = minutes.clamp(5, 1440);
     await _saveMap(map);
   }
 }

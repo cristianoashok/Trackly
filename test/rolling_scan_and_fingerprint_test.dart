@@ -502,5 +502,81 @@ void main() {
         throwsA(isA<GmailRateLimitException>()),
       );
     });
+
+    test('JobScannerService stops cleanly on cancellation and preserves partial progress', () async {
+      var cancelled = false;
+      final mockClient = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('/gmail/v1/users/me/messages?')) {
+          return http.Response(
+            jsonEncode({
+              'messages': [
+                {'id': 'm_4', 'threadId': 't4'},
+                {'id': 'm_3', 'threadId': 't3'},
+                {'id': 'm_2', 'threadId': 't2'},
+                {'id': 'm_1', 'threadId': 't1'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'id': url.split('/messages/').last.split('?').first,
+            'threadId': 'thr',
+            'internalDate': DateTime(2026, 12, 8).millisecondsSinceEpoch.toString(),
+            'snippet': 'Thank you for applying to Stripe',
+            'payload': {
+              'headers': [
+                {'name': 'Subject', 'value': 'Thank you for applying to Stripe'},
+                {'name': 'From', 'value': 'Stripe <jobs@stripe.com>'},
+              ],
+              'mimeType': 'text/plain',
+              'body': {'data': _b64('Thank you for applying at Stripe.')},
+            },
+          }),
+          200,
+        );
+      });
+
+      final scanner = JobScannerService(
+        gmailService: GmailService(
+          client: mockClient,
+          initialRetryDelay: Duration.zero,
+        ),
+        aiClassifier: AiClassifierService(client: mockClient),
+        batchPause: Duration.zero,
+      );
+
+      TracklyCloudData? savedCheckpoint;
+      await expectLater(
+        scanner.runScan(
+          accessToken: 'tok',
+          currentData: TracklyCloudData(
+            scanStartDate: DateTime(2026, 12, 1),
+            updatedAt: DateTime(2026, 12, 8),
+          ),
+          aiProvider: AiProviderType.rulesOnly,
+          apiKey: '',
+          nowOverride: DateTime(2026, 12, 8),
+          isCancelled: () => cancelled,
+          onCheckpoint: (partial) async {
+            savedCheckpoint = partial;
+            cancelled = true;
+          },
+        ),
+        throwsA(
+          isA<ScanInterruptedException>().having(
+            (e) => e.cause,
+            'cause',
+            isA<ScanCancelledException>(),
+          ),
+        ),
+      );
+
+      expect(savedCheckpoint, isNotNull);
+      expect(savedCheckpoint!.fingerprints.length, 3);
+      expect(savedCheckpoint!.jobs, isNotEmpty);
+    });
   });
 }

@@ -136,6 +136,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildAiProviderCard(ctrl, selectedProvider),
                   const SizedBox(height: 16),
+                  _buildAutoScanCard(ctrl),
+                  const SizedBox(height: 16),
                   _buildFingerprintMemoryCard(ctrl, dateFmt),
                   const SizedBox(height: 16),
                   _buildDeepLogsCard(ctrl),
@@ -581,6 +583,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _buildAutoScanCard(TracklyController ctrl) {
+    const presets = [5, 15, 30, 60, 120, 240];
+    final currentMinutes = ctrl.autoScanIntervalMinutes;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.schedule_rounded, size: 26),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Auto-Scan Schedule',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-scan inbox & sync Drive'),
+              subtitle: Text(
+                ctrl.autoScanEnabled
+                    ? 'Runs automatically every $currentMinutes minutes while Trackly is open.'
+                    : 'Off — scan runs only when you tap Scan or pull down to refresh.',
+              ),
+              value: ctrl.autoScanEnabled,
+              onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),
+            ),
+            if (ctrl.autoScanEnabled) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Scan Interval (minutes)',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ...presets.map((mins) {
+                    final selected = currentMinutes == mins;
+                    final label = mins >= 60 && mins % 60 == 0
+                        ? '${mins ~/ 60} hr ($mins min)'
+                        : '$mins min';
+                    return ChoiceChip(
+                      selected: selected,
+                      label: Text(label),
+                      onSelected: (_) =>
+                          ctrl.setAutoScan(intervalMinutes: mins),
+                    );
+                  }),
+                  ActionChip(
+                    avatar: const Icon(Icons.edit_outlined, size: 16),
+                    label: Text(
+                      presets.contains(currentMinutes)
+                          ? 'Custom'
+                          : '$currentMinutes min (Custom)',
+                    ),
+                    onPressed: () async {
+                      final mins = await showDialog<int>(
+                        context: context,
+                        builder: (_) => _CustomMinutesDialog(
+                          initialMinutes: currentMinutes,
+                        ),
+                      );
+                      if (mins != null) {
+                        await ctrl.setAutoScan(intervalMinutes: mins);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFingerprintMemoryCard(
     TracklyController ctrl,
     DateFormat dateFmt,
@@ -936,6 +1025,72 @@ class _ImportOAuthJsonDialogState extends State<_ImportOAuthJsonDialog> {
         FilledButton(
           onPressed: _submit,
           child: const Text('Import & Hide'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CustomMinutesDialog extends StatefulWidget {
+  final int initialMinutes;
+
+  const _CustomMinutesDialog({required this.initialMinutes});
+
+  @override
+  State<_CustomMinutesDialog> createState() => _CustomMinutesDialogState();
+}
+
+class _CustomMinutesDialogState extends State<_CustomMinutesDialog> {
+  late final TextEditingController _minutesController;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _minutesController =
+        TextEditingController(text: widget.initialMinutes.toString());
+  }
+
+  @override
+  void dispose() {
+    _minutesController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final parsed = int.tryParse(_minutesController.text.trim());
+    if (parsed == null || parsed < 5 || parsed > 1440) {
+      setState(() => _errorText = 'Enter a number between 5 and 1440 minutes.');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Custom Auto-Scan Interval'),
+      content: TextField(
+        controller: _minutesController,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          labelText: 'Minutes (5 to 1440)',
+          border: const OutlineInputBorder(),
+          errorText: _errorText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: const Text('Save'),
         ),
       ],
     );

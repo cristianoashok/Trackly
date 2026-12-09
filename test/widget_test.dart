@@ -12,6 +12,7 @@ import 'package:trackly/models/job_application.dart';
 import 'package:trackly/services/app_logger.dart';
 import 'package:trackly/services/auth/oauth_desktop.dart';
 import 'package:trackly/services/auth_service.dart';
+import 'package:trackly/services/job_scanner_service.dart';
 import 'package:trackly/services/settings_service.dart';
 import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
@@ -26,6 +27,8 @@ class _InMemorySettingsService extends SettingsService {
   AiProviderType _provider = AiProviderType.gemini;
   final Map<AiProviderType, String> _keys = {};
   String _copilotEndpoint = '';
+  bool _autoScanEnabled = false;
+  int _autoScanMinutes = 30;
 
   @override
   Future<TracklyCloudData> loadCloudData() async => _cloudData;
@@ -68,13 +71,32 @@ class _InMemorySettingsService extends SettingsService {
   @override
   Future<void> saveGoogleClientSecret(String clientSecret) async =>
       _clientSecret = clientSecret.trim();
+
+  @override
+  Future<bool> loadAutoScanEnabled() async => _autoScanEnabled;
+
+  @override
+  Future<void> saveAutoScanEnabled(bool enabled) async =>
+      _autoScanEnabled = enabled;
+
+  @override
+  Future<int> loadAutoScanMinutes() async => _autoScanMinutes;
+
+  @override
+  Future<void> saveAutoScanMinutes(int minutes) async =>
+      _autoScanMinutes = minutes;
 }
 
 void main() {
-  testWidgets('HomeScreen renders Trackly header and empty welcome actions',
+  testWidgets('HomeScreen renders Trackly header without manual Add Job or Drive sync icon',
       (WidgetTester tester) async {
     final controller = TracklyController(settings: _InMemorySettingsService())
-      ..isInitialized = true;
+      ..isInitialized = true
+      ..user = const GoogleUserProfile(
+        email: 'user@gmail.com',
+        name: 'Test User',
+      );
+    addTearDown(controller.dispose);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -85,7 +107,8 @@ void main() {
     expect(find.text('Trackly'), findsOneWidget);
     expect(find.text('Welcome to Trackly'), findsOneWidget);
     expect(find.text('Scan Emails'), findsOneWidget);
-    expect(find.text('Add Job'), findsOneWidget);
+    expect(find.text('Add Job'), findsNothing);
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
   });
 
   testWidgets('HomeScreen displays jobs and filters by status',
@@ -125,6 +148,7 @@ void main() {
     expect(find.text('Stripe'), findsOneWidget);
     expect(find.text('Acme'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Interview (1)'));
     await tester.tap(find.text('Interview (1)'));
     await tester.pump();
 
@@ -475,5 +499,101 @@ void main() {
     );
     final synced = controller.data.mergeWith(staleRemote);
     expect(synced.jobs.map((j) => j.id), ['job_main']);
+  });
+
+  testWidgets('HomeScreen Stop button, Priority popup, rejected Priority filter, and Auto-Scan settings',
+      (WidgetTester tester) async {
+    final now = DateTime(2026, 12, 8);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        scanStartDate: DateTime(2026, 11, 1),
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'br_1',
+            company: 'BlackRock',
+            role: 'Associate, Product Manager',
+            status: JobStatus.rejected,
+            appliedDate: DateTime(2026, 11, 5),
+            lastUpdated: now,
+            latestNote: 'Moving forward with other candidates',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(controller: controller),
+      ),
+    );
+
+    // 1. Scan turns into Stop when scanning.
+    controller.isScanning = true;
+    controller.scanProgress = const ScanProgress(message: 'Scanning...');
+    controller.notifyListeners();
+    await tester.pump();
+
+    expect(find.text('Stop'), findsOneWidget);
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    expect(controller.isStoppingScan, isTrue);
+
+    controller.isScanning = false;
+    controller.scanProgress = null;
+    controller.notifyListeners();
+    await tester.pump();
+
+    // 2. Tapping a job opens quick popup with Priority + Delete + Edit + Timeline.
+    await tester.tap(find.text('BlackRock'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark as Priority'), findsOneWidget);
+    expect(find.text('Delete Job'), findsOneWidget);
+    expect(find.text('Edit Company & Role'), findsOneWidget);
+
+    await tester.tap(find.text('Mark as Priority'));
+    await tester.pumpAndSettle();
+    expect(controller.data.jobs.single.isPriority, isTrue);
+
+    // 3. Even when Rejected, a Priority job appears in the Priority filter tab.
+    await tester.tap(find.text('Priority (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('BlackRock'), findsOneWidget);
+    expect(find.text('Rejected'), findsOneWidget);
+
+    // 4. SettingsScreen Auto-Scan Schedule toggle + interval chips.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(controller: controller),
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Auto-scan inbox & sync Drive'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Auto-scan inbox & sync Drive')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Auto-scan inbox & sync Drive'));
+    await tester.pumpAndSettle();
+    expect(controller.autoScanEnabled, isTrue);
+
+    await tester.scrollUntilVisible(
+      find.text('15 min'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.text('15 min')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('15 min'));
+    await tester.pumpAndSettle();
+    expect(controller.autoScanIntervalMinutes, 15);
   });
 }

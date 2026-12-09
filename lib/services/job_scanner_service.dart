@@ -50,6 +50,14 @@ class ScanResult {
   });
 }
 
+/// Thrown when the user taps Stop while an email scan is running.
+class ScanCancelledException implements Exception {
+  const ScanCancelledException();
+
+  @override
+  String toString() => 'Scan stopped by user.';
+}
+
 /// Thrown when a scan is interrupted mid-way after saving partial progress.
 class ScanInterruptedException implements Exception {
   final Object cause;
@@ -92,6 +100,7 @@ class JobScannerService {
     DateTime? nowOverride,
     void Function(ScanProgress progress)? onProgress,
     Future<void> Function(TracklyCloudData partialData)? onCheckpoint,
+    bool Function()? isCancelled,
   }) async {
     final now = nowOverride ?? DateTime.now();
     final effectiveStart = currentData.computeEffectiveQueryStartDate();
@@ -164,7 +173,13 @@ class JobScannerService {
 
     const fetchBatchSize = 3;
     try {
+      if (isCancelled?.call() == true) {
+        throw const ScanCancelledException();
+      }
       for (var start = 0; start < unprintedIds.length; start += fetchBatchSize) {
+        if (isCancelled?.call() == true) {
+          throw const ScanCancelledException();
+        }
         final end = (start + fetchBatchSize > unprintedIds.length)
             ? unprintedIds.length
             : start + fetchBatchSize;
@@ -185,6 +200,9 @@ class JobScannerService {
           accessToken: accessToken,
           messageIds: batchIds,
         );
+        if (isCancelled?.call() == true) {
+          throw const ScanCancelledException();
+        }
 
         final aiCandidates = <GmailMessageData>[];
         for (final email in emails) {
@@ -339,6 +357,9 @@ class JobScannerService {
         }
 
         if (batchPause > Duration.zero && end < unprintedIds.length) {
+          if (isCancelled?.call() == true) {
+            throw const ScanCancelledException();
+          }
           await Future<void>.delayed(batchPause);
         }
       }
