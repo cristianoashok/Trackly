@@ -1004,4 +1004,46 @@ void main() {
     expect(find.text('Email Recruiter'), findsOneWidget);
     expect(find.text('Open Portal'), findsOneWidget);
   });
+
+  testWidgets('SettingsScreen supports ChatGPT, Claude, and Copilot with active badges and endpoint editing',
+      (WidgetTester tester) async {
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..copilotEndpoint = 'https://models.github.ai/inference/chat/completions';
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(controller: controller),
+      ),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('AI Email Reader'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+
+    // Switch provider to Copilot (GitHub / Azure).
+    await tester.tap(find.byType(DropdownButtonFormField<AiProviderType>));
+    await tester.pumpAndSettle();
+    expect(find.text('Listed • Coming Next'), findsNothing);
+    expect(find.text('Active • OpenAI'), findsOneWidget);
+    expect(find.text('Active • Anthropic'), findsOneWidget);
+    expect(find.text('Active • GitHub / Azure'), findsOneWidget);
+
+    await tester.tap(find.text('Copilot (GitHub / Azure)').last);
+    await tester.pumpAndSettle();
+
+    expect(controller.selectedProvider, AiProviderType.copilot);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            w.decoration?.labelText == 'Copilot / GitHub Models Endpoint',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

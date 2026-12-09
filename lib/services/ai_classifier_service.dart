@@ -71,13 +71,44 @@ class AiEmailClassification {
         deadlineStr.isNotEmpty ? DateTime.tryParse(deadlineStr)?.toLocal() : null;
     String? cleanOpt(String key) {
       final v = (json[key] as String? ?? '').trim();
-      return v.isEmpty ? null : v;
+      if (v.isEmpty) return null;
+      final lower = v.toLowerCase();
+      if (lower == 'null' || lower == 'none' || lower == 'n/a') return null;
+      return v;
     }
+
+    String? cleanUrl(String key) {
+      final v = cleanOpt(key);
+      if (v == null) return null;
+      final lower = v.toLowerCase();
+      if (!lower.startsWith('https://') && !lower.startsWith('http://')) {
+        return null;
+      }
+      return v;
+    }
+
+    String? cleanEmail(String key) {
+      final v = cleanOpt(key);
+      if (v == null || !v.contains('@')) return null;
+      final lower = v.toLowerCase();
+      if (lower.contains('noreply') ||
+          lower.contains('no-reply') ||
+          lower.contains('donotreply') ||
+          lower.contains('do-not-reply')) {
+        return null;
+      }
+      return v;
+    }
+
+    final rawCompany = (json['company'] as String? ?? '').trim();
+    final cleanCompany = rawCompany.toLowerCase() == 'unknown' ? '' : rawCompany;
+    final rawRole = (json['role'] as String? ?? '').trim();
+    final cleanRole = rawRole.isEmpty ? '' : JobApplication.sanitizeRole(rawRole);
 
     return AiEmailClassification(
       isJobEmail: json['isJobEmail'] == true,
-      company: (json['company'] as String? ?? '').trim(),
-      role: (json['role'] as String? ?? '').trim(),
+      company: cleanCompany,
+      role: cleanRole,
       status: JobStatus.fromString(json['status'] as String?),
       summary: (json['summary'] as String? ?? '').trim(),
       evidenceQuote: (json['evidence'] as String? ??
@@ -86,10 +117,10 @@ class AiEmailClassification {
           .trim(),
       nextDeadline: parsedDeadline,
       deadlineLabel: cleanOpt('deadlineLabel'),
-      meetingUrl: cleanOpt('meetingUrl'),
+      meetingUrl: cleanUrl('meetingUrl'),
       recruiterName: cleanOpt('recruiterName'),
-      recruiterEmail: cleanOpt('recruiterEmail'),
-      portalUrl: cleanOpt('portalUrl'),
+      recruiterEmail: cleanEmail('recruiterEmail'),
+      portalUrl: cleanUrl('portalUrl'),
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.8,
     );
   }
@@ -103,46 +134,81 @@ class AiConfigurationException implements Exception {
   String toString() => message;
 }
 
-/// Classifies candidate job emails using the configured AI API (Gemini active
-/// first; ChatGPT, Claude, and Copilot listed for future activation) or the
-/// offline rule-based fallback.
-class AiClassifierService {
-  final http.Client _client;
+class AiRateLimitException implements Exception {
+  final String message;
+  const AiRateLimitException(this.message);
 
-  AiClassifierService({http.Client? client})
-      : _client = client ?? http.Client();
+  @override
+  String toString() => message;
+}
+
+/// Classifies candidate job emails using the configured AI provider
+/// (Google Gemini, ChatGPT / OpenAI, Claude / Anthropic, Copilot / GitHub Models
+/// or Azure OpenAI) or the offline rule-based fallback.
+class AiClassifierService {
+  static const defaultCopilotEndpoint =
+      'https://models.github.ai/inference/chat/completions';
+
+  final http.Client _client;
+  final Duration initialRetryDelay;
+
+  AiClassifierService({
+    http.Client? client,
+    this.initialRetryDelay = const Duration(seconds: 2),
+  }) : _client = client ?? http.Client();
 
   Future<AiEmailClassification> classifyEmail({
     required GmailMessageData email,
     required AiProviderType provider,
     required String apiKey,
+    String copilotEndpoint = '',
   }) async {
+    final trimmedKey = apiKey.trim();
+    if (provider.requiresApiKey && trimmedKey.isEmpty) {
+      throw AiConfigurationException(
+        '${provider.displayName} API key is missing. Add your key in Settings or switch to Basic Mode (No AI).',
+      );
+    }
+
     switch (provider) {
       case AiProviderType.gemini:
-        if (apiKey.trim().isEmpty) {
-          throw const AiConfigurationException(
-            'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
-          );
-        }
-        final res = await _classifyWithGemini(email: email, apiKey: apiKey.trim());
+        final res = await _classifyWithGemini(email: email, apiKey: trimmedKey);
+        return enrichWithEmailDetails(res, email);
+      case AiProviderType.chatgpt:
+        final res = await _classifySingleOpenAiCompatible(
+          email: email,
+          provider: provider,
+          uri: Uri.https('api.openai.com', '/v1/chat/completions'),
+          apiKey: trimmedKey,
+          models: const ['gpt-4.1-mini', 'gpt-4o-mini'],
+        );
+        return enrichWithEmailDetails(res, email);
+      case AiProviderType.copilot:
+        final target = _resolveCopilotTarget(copilotEndpoint);
+        final res = await _classifySingleOpenAiCompatible(
+          email: email,
+          provider: provider,
+          uri: target.uri,
+          apiKey: trimmedKey,
+          models: target.models,
+          useAzureApiKeyHeader: target.isAzureOpenAi,
+        );
+        return enrichWithEmailDetails(res, email);
+      case AiProviderType.claude:
+        final res = await _classifyWithClaude(email: email, apiKey: trimmedKey);
         return enrichWithEmailDetails(res, email);
       case AiProviderType.rulesOnly:
         return enrichWithEmailDetails(classifyWithRules(email), email);
-      case AiProviderType.chatgpt:
-      case AiProviderType.claude:
-      case AiProviderType.copilot:
-        throw AiConfigurationException(
-          '${provider.displayName} connector is listed and ready for a future update. For now, please select Google Gemini (free tier) or Basic Mode in Settings.',
-        );
     }
   }
 
-  /// Classifies a batch of up to ~8 candidate emails in a single Gemini call
-  /// to stay well below free-tier RPM limits and dramatically speed up scans.
+  /// Classifies a batch of candidate emails in a single AI API call to keep
+  /// latency low and stay well below rate limits.
   Future<Map<String, AiEmailClassification>> classifyEmailBatch({
     required List<GmailMessageData> emails,
     required AiProviderType provider,
     required String apiKey,
+    String copilotEndpoint = '',
   }) async {
     if (emails.isEmpty) return {};
     if (emails.length == 1) {
@@ -150,54 +216,97 @@ class AiClassifierService {
         email: emails.first,
         provider: provider,
         apiKey: apiKey,
+        copilotEndpoint: copilotEndpoint,
       );
       return {emails.first.id: single};
     }
 
+    final trimmedKey = apiKey.trim();
+    if (provider.requiresApiKey && trimmedKey.isEmpty) {
+      throw AiConfigurationException(
+        '${provider.displayName} API key is missing. Add your key in Settings or switch to Basic Mode (No AI).',
+      );
+    }
+
+    Map<String, AiEmailClassification> rawBatch;
     switch (provider) {
       case AiProviderType.gemini:
-        if (apiKey.trim().isEmpty) {
-          throw const AiConfigurationException(
-            'Gemini API key is missing. Add your free Gemini key in Settings or switch to Basic Mode (No AI).',
-          );
-        }
-        final batch = await _classifyBatchWithGemini(
+        rawBatch = await _classifyBatchWithGemini(
           emails: emails,
-          apiKey: apiKey.trim(),
+          apiKey: trimmedKey,
         );
-        return {
-          for (final e in emails)
-            if (batch[e.id] != null)
-              e.id: enrichWithEmailDetails(batch[e.id]!, e),
-        };
+        break;
+      case AiProviderType.chatgpt:
+        rawBatch = await _classifyBatchOpenAiCompatible(
+          emails: emails,
+          provider: provider,
+          uri: Uri.https('api.openai.com', '/v1/chat/completions'),
+          apiKey: trimmedKey,
+          models: const ['gpt-4.1-mini', 'gpt-4o-mini'],
+        );
+        break;
+      case AiProviderType.copilot:
+        final target = _resolveCopilotTarget(copilotEndpoint);
+        rawBatch = await _classifyBatchOpenAiCompatible(
+          emails: emails,
+          provider: provider,
+          uri: target.uri,
+          apiKey: trimmedKey,
+          models: target.models,
+          useAzureApiKeyHeader: target.isAzureOpenAi,
+        );
+        break;
+      case AiProviderType.claude:
+        rawBatch = await _classifyBatchWithClaude(
+          emails: emails,
+          apiKey: trimmedKey,
+        );
+        break;
       case AiProviderType.rulesOnly:
         return {
           for (final e in emails)
             e.id: enrichWithEmailDetails(classifyWithRules(e), e),
         };
-      case AiProviderType.chatgpt:
-      case AiProviderType.claude:
-      case AiProviderType.copilot:
-        throw AiConfigurationException(
-          '${provider.displayName} connector is listed and ready for a future update. For now, please select Google Gemini (free tier) or Basic Mode in Settings.',
-        );
     }
+
+    return {
+      for (final e in emails)
+        if (rawBatch[e.id] != null)
+          e.id: enrichWithEmailDetails(rawBatch[e.id]!, e),
+    };
   }
 
-  Future<Map<String, AiEmailClassification>> _classifyBatchWithGemini({
-    required List<GmailMessageData> emails,
-    required String apiKey,
-  }) async {
-    final uri = Uri.https(
-      'generativelanguage.googleapis.com',
-      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
-    );
+  static ({Uri uri, List<String> models, bool isAzureOpenAi})
+      _resolveCopilotTarget(String rawEndpoint) {
+    final trimmed = rawEndpoint.trim();
+    final effective = trimmed.isEmpty ? defaultCopilotEndpoint : trimmed;
+    final parsed = Uri.tryParse(effective);
+    if (parsed == null ||
+        !parsed.hasScheme ||
+        parsed.scheme.toLowerCase() != 'https' ||
+        parsed.host.isEmpty) {
+      throw const AiConfigurationException(
+        'Copilot endpoint must be a valid HTTPS URL (for example https://models.github.ai/inference/chat/completions).',
+      );
+    }
+    final host = parsed.host.toLowerCase();
+    final isAzure = host.contains('openai.azure.com') ||
+        host.contains('cognitiveservices.azure.com');
+    final isGitHubModels = host == 'models.github.ai';
+    final models = isGitHubModels
+        ? const ['openai/gpt-4.1-mini', 'openai/gpt-4o-mini']
+        : const ['gpt-4.1-mini', 'gpt-4o-mini'];
+    return (uri: parsed, models: models, isAzureOpenAi: isAzure);
+  }
 
+  static String _formatBatchEmails(List<GmailMessageData> emails) {
     final itemsBuffer = StringBuffer();
     for (final email in emails) {
-      final snippet = email.bodyText.length > 1600
-          ? email.bodyText.substring(0, 1600)
-          : email.bodyText;
+      var snippet = email.bodyText;
+      if (snippet.length > 2600) {
+        snippet =
+            '${snippet.substring(0, 1800)}\n...\n${snippet.substring(snippet.length - 750)}';
+      }
       itemsBuffer.writeln('---');
       itemsBuffer.writeln('id: ${email.id}');
       itemsBuffer.writeln('From: ${email.from}');
@@ -205,10 +314,59 @@ class AiClassifierService {
       itemsBuffer.writeln('Date: ${email.receivedAt.toIso8601String()}');
       itemsBuffer.writeln('Body: $snippet');
     }
+    return itemsBuffer.toString();
+  }
 
-    final prompt = '''
-You are a precise job-application email parser.
-Analyze each email below and return ONLY a valid JSON array with one object per email, using these exact keys:
+  static const _commonRules = '''
+Rules:
+- Set "isJobEmail" to true ONLY if the email confirms a job application you submitted OR is an update/reply from a company/recruiter about a job you applied to.
+- Set "isJobEmail" to false for job alert digests, newsletters, promotional emails, "join our talent community/network" emails, candidate experience surveys, or recruiter cold outreach for jobs you did not apply to.
+- "status" definitions:
+  - "applied": confirmation that your application was received/submitted.
+  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
+  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
+  - "offer": formal or verbal job offer.
+  - "rejected": application declined, not selected, "move forward with other candidates", "not moving forward", "unable to advance", "regret to inform", or "position filled".
+- IMPORTANT: Many rejection emails start politely with "Thank you for applying" or "Thank you for taking the time to apply". If the email also says "unfortunately", "move forward with other candidates", "not moving forward", "not selected", "unable to advance", "regret to inform", or "decided not to proceed", ALWAYS classify status as "rejected", NEVER "applied".
+- "company": clean company name (e.g. "BlackRock", "Stripe", never "Stripe Recruiting Team" or "via Greenhouse").
+- "role": specific job title if mentioned, otherwise "General Role" (never output "the position" or "this role").
+- "summary": max 12 words describing what happened.
+- "evidence": copy one exact short sentence or line from the email proving this status (especially why it was rejected, invited, or offered), or "".
+- "deadlineIso": ISO-8601 date/time if an interview time or test deadline is given, else "".
+- "deadlineLabel": short label e.g. "Coding test due" or "Recruiter call", else "".
+- "meetingUrl": Zoom / Meet / Teams / Calendly / assessment URL if present, else "".
+- "recruiterName": human recruiter name if mentioned, else "".
+- "recruiterEmail": human recruiter email if not a noreply/automated address, else "".
+- "portalUrl": applicant portal link (Workday, Greenhouse, Lever, etc.) if present, else "".
+- "confidence": 0.0 to 1.0.''';
+
+  static String _buildBatchPrompt(
+    List<GmailMessageData> emails, {
+    required bool wrapInItemsObject,
+  }) {
+    final shape = wrapInItemsObject
+        ? '''Return ONLY a valid JSON object with key "items" containing one object per email:
+{
+  "items": [
+    {
+      "id": string,
+      "isJobEmail": boolean,
+      "company": string,
+      "role": string,
+      "status": "applied" | "test" | "interview" | "offer" | "rejected",
+      "summary": string,
+      "evidence": string,
+      "deadlineIso": string,
+      "deadlineLabel": string,
+      "meetingUrl": string,
+      "recruiterName": string,
+      "recruiterEmail": string,
+      "portalUrl": string,
+      "confidence": number
+    }
+  ]
+}'''
+        : '''Return ONLY a valid JSON array with one object per email, using these exact keys:
 [
   {
     "id": string,
@@ -226,177 +384,21 @@ Analyze each email below and return ONLY a valid JSON array with one object per 
     "portalUrl": string,
     "confidence": number
   }
-]
+]''';
 
-Rules:
-- Set "isJobEmail" to true ONLY if the email confirms a job application you submitted OR is an update/reply from a company/recruiter about a job you applied to.
-- Set "isJobEmail" to false for job alert digests, newsletters, promotional emails, or recruiter cold outreach for jobs you did not apply to.
-- "status" definitions:
-  - "applied": confirmation that your application was received/submitted.
-  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
-  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
-  - "offer": formal or verbal job offer.
-  - "rejected": application declined, not selected, "move forward with other candidates", "not moving forward", or "position filled".
-- IMPORTANT: Many rejection emails start politely with "Thank you for applying" or "Thank you for taking the time to apply". If the email also says "unfortunately", "move forward with other candidates", "not moving forward", "not selected", or "decided not to proceed", ALWAYS classify status as "rejected", NEVER "applied".
-- "company": clean company name (e.g. "BlackRock", "Stripe").
-- "role": job title if mentioned, otherwise "General Role".
-- "summary": max 12 words describing what happened.
-- "evidence": exact short sentence or line quoted from the email showing why it got that status (especially for rejections/interviews/offers), or "".
-- "deadlineIso": ISO-8601 date/time if an interview time or test deadline is given, else "".
-- "deadlineLabel": short label e.g. "Coding test due" or "Recruiter call", else "".
-- "meetingUrl": Zoom / Meet / Teams / assessment URL if present, else "".
-- "recruiterName": human recruiter name if mentioned, else "".
-- "recruiterEmail": recruiter email if not a noreply address, else "".
-- "portalUrl": applicant portal link (Workday, Greenhouse, Lever, etc.) if present, else "".
+    return '''
+You are a precise job-application email parser.
+Analyze each email below. $shape
+
+$_commonRules
 
 Emails:
-$itemsBuffer
+${_formatBatchEmails(emails)}
 ''';
-
-    final response = await _postGeminiWithRetry(
-      uri: uri,
-      apiKey: apiKey,
-      prompt: prompt,
-    );
-
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
-    if (candidates.isEmpty) {
-      return {for (final e in emails) e.id: classifyWithRules(e)};
-    }
-
-    final content = (candidates.first as Map<String, dynamic>)['content']
-        as Map<String, dynamic>?;
-    final parts = content?['parts'] as List<dynamic>? ?? const [];
-    final rawText = parts.isNotEmpty
-        ? ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
-        : '';
-
-    final cleaned = rawText
-        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'```$', multiLine: true), '')
-        .trim();
-
-    final parsed = jsonDecode(cleaned);
-    if (parsed is! List) {
-      throw const FormatException('Expected JSON array from batch Gemini response.');
-    }
-
-    final results = <String, AiEmailClassification>{};
-    for (final item in parsed) {
-      if (item is Map<String, dynamic>) {
-        final id = (item['id'] as String? ?? '').trim();
-        if (id.isNotEmpty) {
-          results[id] = AiEmailClassification.fromJson(item);
-        }
-      }
-    }
-    for (final email in emails) {
-      results.putIfAbsent(email.id, () => classifyWithRules(email));
-    }
-    return results;
   }
 
-  Future<http.Response> _postGeminiWithRetry({
-    required Uri uri,
-    required String apiKey,
-    required String prompt,
-  }) async {
-    final requestBody = jsonEncode({
-      'contents': [
-        {
-          'parts': [
-            {'text': prompt},
-          ],
-        }
-      ],
-      'generationConfig': {
-        'temperature': 0.1,
-        'responseMimeType': 'application/json',
-      },
-    });
-
-    late http.Response response;
-    const maxAttempts = 4;
-    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        response = await _client
-            .post(
-              uri,
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': apiKey,
-              },
-              body: requestBody,
-            )
-            .timeout(const Duration(seconds: 30));
-      } on SocketException catch (e) {
-        if (attempt == maxAttempts) rethrow;
-        final waitSec = attempt * 2;
-        AppLogger.instance.warn(
-          LogCategory.ai,
-          'Gemini socket error (${e.message}); retrying in ${waitSec}s...',
-        );
-        await Future<void>.delayed(Duration(seconds: waitSec));
-        continue;
-      } on http.ClientException catch (e) {
-        if (attempt == maxAttempts) rethrow;
-        final waitSec = attempt * 2;
-        AppLogger.instance.warn(
-          LogCategory.ai,
-          'Gemini connection interrupted (${e.message}); retrying in ${waitSec}s...',
-        );
-        await Future<void>.delayed(Duration(seconds: waitSec));
-        continue;
-      } on TimeoutException {
-        if (attempt == maxAttempts) rethrow;
-        final waitSec = attempt * 2;
-        AppLogger.instance.warn(
-          LogCategory.ai,
-          'Gemini request timed out; retrying in ${waitSec}s...',
-        );
-        await Future<void>.delayed(Duration(seconds: waitSec));
-        continue;
-      }
-
-      if (response.statusCode == 200) break;
-      if ((response.statusCode == 429 || response.statusCode == 503) &&
-          attempt < maxAttempts) {
-        final waitSeconds = attempt * 4;
-        AppLogger.instance.warn(
-          LogCategory.ai,
-          'Gemini rate-limited (${response.statusCode}); retrying in ${waitSeconds}s...',
-        );
-        await Future<void>.delayed(Duration(seconds: waitSeconds));
-        continue;
-      }
-      break;
-    }
-
-    if (response.statusCode != 200) {
-      AppLogger.instance.error(
-        LogCategory.ai,
-        'Gemini API error (${response.statusCode}): ${response.body}',
-      );
-      throw Exception(
-        'Gemini API error (${response.statusCode}): ${response.body}',
-      );
-    }
-
-    return response;
-  }
-
-  Future<AiEmailClassification> _classifyWithGemini({
-    required GmailMessageData email,
-    required String apiKey,
-  }) async {
-    final uri = Uri.https(
-      'generativelanguage.googleapis.com',
-      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
-    );
-
-    final prompt = '''
+  static String _buildSinglePrompt(GmailMessageData email) {
+    return '''
 You are a precise job-application email parser.
 Analyze the email below and return ONLY valid JSON with these exact keys:
 {
@@ -415,26 +417,7 @@ Analyze the email below and return ONLY valid JSON with these exact keys:
   "confidence": number
 }
 
-Rules:
-- Set "isJobEmail" to true ONLY if this email is a confirmation of a job application you submitted OR an update/reply from a company/recruiter about a job application you applied to.
-- Set "isJobEmail" to false for job alert digests, newsletters, LinkedIn promotional emails, recruiter cold outreach for jobs you did not apply to, or unrelated emails.
-- "status" definitions:
-  - "applied": confirmation that your application was received/submitted.
-  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
-  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
-  - "offer": formal or verbal job offer.
-  - "rejected": application declined, not moving forward, or position filled.
-- "company": clean company name (e.g. "Stripe", not "Stripe Recruiting Team").
-- "role": job title if mentioned, otherwise "General Role".
-- "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
-- "evidence": copy one exact short sentence/line from the email proving this status (especially why it was rejected or invited), or "".
-- "deadlineIso": ISO-8601 date/time if an interview time or test deadline is given, else "".
-- "deadlineLabel": short label e.g. "Coding test due" or "Recruiter call", else "".
-- "meetingUrl": Zoom / Meet / Teams / assessment URL if present, else "".
-- "recruiterName": human recruiter name if mentioned, else "".
-- "recruiterEmail": recruiter email if not a noreply address, else "".
-- "portalUrl": applicant portal link (Workday, Greenhouse, Lever, etc.) if present, else "".
-- "confidence": 0.0 to 1.0.
+$_commonRules
 
 Email details:
 From: ${email.from}
@@ -442,12 +425,280 @@ Subject: ${email.subject}
 Date: ${email.receivedAt.toIso8601String()}
 Body: ${email.bodyText}
 ''';
+  }
 
-    final response = await _postGeminiWithRetry(
-      uri: uri,
-      apiKey: apiKey,
-      prompt: prompt,
+  static String _stripJsonFences(String rawText) {
+    var cleaned = rawText
+        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'```$', multiLine: true), '')
+        .trim();
+    if (!cleaned.startsWith('{') && !cleaned.startsWith('[')) {
+      final firstObj = cleaned.indexOf('{');
+      final firstArr = cleaned.indexOf('[');
+      int start = -1;
+      String endChar = '}';
+      if (firstArr >= 0 && (firstObj < 0 || firstArr < firstObj)) {
+        start = firstArr;
+        endChar = ']';
+      } else if (firstObj >= 0) {
+        start = firstObj;
+        endChar = '}';
+      }
+      if (start >= 0) {
+        final end = cleaned.lastIndexOf(endChar);
+        if (end > start) {
+          cleaned = cleaned.substring(start, end + 1);
+        }
+      }
+    }
+    return cleaned;
+  }
+
+  static Map<String, AiEmailClassification> _parseBatchJsonResponse(
+    String rawText,
+    List<GmailMessageData> emails,
+  ) {
+    final cleaned = _stripJsonFences(rawText);
+    final decoded = jsonDecode(cleaned);
+    List<dynamic>? itemsList;
+    if (decoded is List) {
+      itemsList = decoded;
+    } else if (decoded is Map<String, dynamic>) {
+      for (final candidateKey in const ['items', 'results', 'emails', 'data']) {
+        final val = decoded[candidateKey];
+        if (val is List) {
+          itemsList = val;
+          break;
+        }
+      }
+      itemsList ??= decoded.values.whereType<List<dynamic>>().firstOrNull;
+    }
+    if (itemsList == null) {
+      throw const FormatException('Expected JSON array/items list from batch AI response.');
+    }
+
+    final results = <String, AiEmailClassification>{};
+    for (final item in itemsList) {
+      if (item is Map<String, dynamic>) {
+        final id = (item['id'] as String? ?? '').trim();
+        if (id.isNotEmpty) {
+          results[id] = AiEmailClassification.fromJson(item);
+        }
+      }
+    }
+    for (final email in emails) {
+      results.putIfAbsent(email.id, () => classifyWithRules(email));
+    }
+    return results;
+  }
+
+  static AiEmailClassification _parseSingleJsonResponse(String rawText) {
+    final cleaned = _stripJsonFences(rawText);
+    final decoded = jsonDecode(cleaned);
+    if (decoded is List && decoded.isNotEmpty && decoded.first is Map<String, dynamic>) {
+      return AiEmailClassification.fromJson(decoded.first as Map<String, dynamic>);
+    }
+    if (decoded is Map<String, dynamic>) {
+      return AiEmailClassification.fromJson(decoded);
+    }
+    throw const FormatException('Expected JSON object from single AI response.');
+  }
+
+  Future<http.Response> _postJsonWithRetry({
+    required AiProviderType provider,
+    required Uri uri,
+    required Map<String, String> headers,
+    required Map<String, dynamic> payload,
+  }) async {
+    final requestBody = jsonEncode(payload);
+    late http.Response response;
+    const maxAttempts = 4;
+
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        response = await _client
+            .post(uri, headers: headers, body: requestBody)
+            .timeout(const Duration(seconds: 30));
+      } on SocketException catch (e) {
+        if (attempt == maxAttempts) rethrow;
+        final wait = initialRetryDelay * attempt;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} socket error (${e.message}); retrying in ${wait.inSeconds}s...',
+        );
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+        continue;
+      } on http.ClientException catch (e) {
+        if (attempt == maxAttempts) rethrow;
+        final wait = initialRetryDelay * attempt;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} connection interrupted (${e.message}); retrying in ${wait.inSeconds}s...',
+        );
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+        continue;
+      } on TimeoutException {
+        if (attempt == maxAttempts) rethrow;
+        final wait = initialRetryDelay * attempt;
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} request timed out; retrying in ${wait.inSeconds}s...',
+        );
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+        continue;
+      }
+
+      if (response.statusCode == 200) return response;
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        AppLogger.instance.error(
+          LogCategory.ai,
+          '${provider.displayName} auth error (${response.statusCode}): ${response.body}',
+        );
+        throw AiConfigurationException(
+          '${provider.displayName} rejected your API key (${response.statusCode}). Please check or replace it in Settings.',
+        );
+      }
+
+      final lowerBody = response.body.toLowerCase();
+      if (response.statusCode == 402 ||
+          lowerBody.contains('insufficient_quota') ||
+          lowerBody.contains('credit balance is too low') ||
+          lowerBody.contains('billing')) {
+        AppLogger.instance.error(
+          LogCategory.ai,
+          '${provider.displayName} billing/quota error (${response.statusCode}): ${response.body}',
+        );
+        throw AiConfigurationException(
+          '${provider.displayName} API credits or quota are exhausted. Check billing or switch AI provider in Settings.',
+        );
+      }
+
+      if ((response.statusCode == 429 || response.statusCode == 503) &&
+          attempt < maxAttempts) {
+        final wait = initialRetryDelay * (attempt * 2);
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} rate-limited (${response.statusCode}); retrying in ${wait.inSeconds}s...',
+        );
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+        continue;
+      }
+
+      break;
+    }
+
+    if (response.statusCode == 429 || response.statusCode == 503) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        '${provider.displayName} rate limit exhausted (${response.statusCode}): ${response.body}',
+      );
+      throw AiRateLimitException(
+        '${provider.displayName} API rate limit reached (${response.statusCode}). Wait ~30 seconds and tap Scan again.',
+      );
+    }
+
+    return response;
+  }
+
+  Future<Map<String, AiEmailClassification>> _classifyBatchWithGemini({
+    required List<GmailMessageData> emails,
+    required String apiKey,
+  }) async {
+    final uri = Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
     );
+
+    final response = await _postJsonWithRetry(
+      provider: AiProviderType.gemini,
+      uri: uri,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      payload: {
+        'contents': [
+          {
+            'parts': [
+              {'text': _buildBatchPrompt(emails, wrapInItemsObject: false)},
+            ],
+          }
+        ],
+        'generationConfig': {
+          'temperature': 0.1,
+          'responseMimeType': 'application/json',
+        },
+      },
+    );
+
+    if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
+      throw Exception(
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
+    if (candidates.isEmpty) {
+      return {for (final e in emails) e.id: classifyWithRules(e)};
+    }
+
+    final content = (candidates.first as Map<String, dynamic>)['content']
+        as Map<String, dynamic>?;
+    final parts = content?['parts'] as List<dynamic>? ?? const [];
+    final rawText = parts.isNotEmpty
+        ? ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
+        : '';
+
+    return _parseBatchJsonResponse(rawText, emails);
+  }
+
+  Future<AiEmailClassification> _classifyWithGemini({
+    required GmailMessageData email,
+    required String apiKey,
+  }) async {
+    final uri = Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    );
+
+    final response = await _postJsonWithRetry(
+      provider: AiProviderType.gemini,
+      uri: uri,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      payload: {
+        'contents': [
+          {
+            'parts': [
+              {'text': _buildSinglePrompt(email)},
+            ],
+          }
+        ],
+        'generationConfig': {
+          'temperature': 0.1,
+          'responseMimeType': 'application/json',
+        },
+      },
+    );
+
+    if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
+      throw Exception(
+        'Gemini API error (${response.statusCode}): ${response.body}',
+      );
+    }
 
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     final candidates = decoded['candidates'] as List<dynamic>? ?? const [];
@@ -462,32 +713,248 @@ Body: ${email.bodyText}
         ? ((parts.first as Map<String, dynamic>)['text'] as String? ?? '')
         : '';
 
-    final cleaned = rawText
-        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'```$', multiLine: true), '')
-        .trim();
+    return _parseSingleJsonResponse(rawText);
+  }
 
-    final parsedJson = jsonDecode(cleaned) as Map<String, dynamic>;
-    return AiEmailClassification.fromJson(parsedJson);
+  Future<String> _postOpenAiCompatible({
+    required AiProviderType provider,
+    required Uri uri,
+    required String apiKey,
+    required List<String> models,
+    required String prompt,
+    bool useAzureApiKeyHeader = false,
+  }) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (useAzureApiKeyHeader)
+        'api-key': apiKey
+      else
+        'Authorization': 'Bearer $apiKey',
+    };
+
+    late http.Response response;
+    for (var i = 0; i < models.length; i++) {
+      final model = models[i];
+      response = await _postJsonWithRetry(
+        provider: provider,
+        uri: uri,
+        headers: headers,
+        payload: {
+          'model': model,
+          'temperature': 0.1,
+          'response_format': {'type': 'json_object'},
+          'messages': [
+            {
+              'role': 'system',
+              'content':
+                  'You extract structured job application updates from emails and reply ONLY with valid JSON.',
+            },
+            {
+              'role': 'user',
+              'content': prompt,
+            },
+          ],
+        },
+      );
+
+      if (response.statusCode == 200) break;
+      final canFallback = i < models.length - 1 &&
+          (response.statusCode == 404 ||
+              response.body.toLowerCase().contains('model_not_found') ||
+              response.body.toLowerCase().contains('unknown_model'));
+      if (canFallback) {
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} model "$model" unavailable (${response.statusCode}); falling back to "${models[i + 1]}".',
+        );
+        continue;
+      }
+      break;
+    }
+
+    if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        '${provider.displayName} API error (${response.statusCode}): ${response.body}',
+      );
+      throw Exception(
+        '${provider.displayName} API error (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final choices = decoded['choices'] as List<dynamic>? ?? const [];
+    if (choices.isEmpty) return '';
+    final message =
+        (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>?;
+    return (message?['content'] as String? ?? '').trim();
+  }
+
+  Future<AiEmailClassification> _classifySingleOpenAiCompatible({
+    required GmailMessageData email,
+    required AiProviderType provider,
+    required Uri uri,
+    required String apiKey,
+    required List<String> models,
+    bool useAzureApiKeyHeader = false,
+  }) async {
+    final rawText = await _postOpenAiCompatible(
+      provider: provider,
+      uri: uri,
+      apiKey: apiKey,
+      models: models,
+      prompt: _buildSinglePrompt(email),
+      useAzureApiKeyHeader: useAzureApiKeyHeader,
+    );
+    if (rawText.isEmpty) return classifyWithRules(email);
+    return _parseSingleJsonResponse(rawText);
+  }
+
+  Future<Map<String, AiEmailClassification>> _classifyBatchOpenAiCompatible({
+    required List<GmailMessageData> emails,
+    required AiProviderType provider,
+    required Uri uri,
+    required String apiKey,
+    required List<String> models,
+    bool useAzureApiKeyHeader = false,
+  }) async {
+    final rawText = await _postOpenAiCompatible(
+      provider: provider,
+      uri: uri,
+      apiKey: apiKey,
+      models: models,
+      prompt: _buildBatchPrompt(emails, wrapInItemsObject: true),
+      useAzureApiKeyHeader: useAzureApiKeyHeader,
+    );
+    if (rawText.isEmpty) {
+      return {for (final e in emails) e.id: classifyWithRules(e)};
+    }
+    return _parseBatchJsonResponse(rawText, emails);
+  }
+
+  Future<String> _postClaudeMessages({
+    required String apiKey,
+    required String prompt,
+  }) async {
+    final uri = Uri.https('api.anthropic.com', '/v1/messages');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    };
+    const models = ['claude-haiku-4-5', 'claude-3-5-haiku-latest'];
+
+    late http.Response response;
+    for (var i = 0; i < models.length; i++) {
+      final model = models[i];
+      response = await _postJsonWithRetry(
+        provider: AiProviderType.claude,
+        uri: uri,
+        headers: headers,
+        payload: {
+          'model': model,
+          'max_tokens': 2048,
+          'temperature': 0.1,
+          'system':
+              'You extract structured job application updates from emails and reply ONLY with valid JSON.',
+          'messages': [
+            {'role': 'user', 'content': prompt},
+          ],
+        },
+      );
+
+      if (response.statusCode == 200) break;
+      final canFallback = i < models.length - 1 &&
+          (response.statusCode == 404 ||
+              response.body.toLowerCase().contains('not_found_error'));
+      if (canFallback) {
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          'Claude model "$model" unavailable (${response.statusCode}); falling back to "${models[i + 1]}".',
+        );
+        continue;
+      }
+      break;
+    }
+
+    if (response.statusCode != 200) {
+      AppLogger.instance.error(
+        LogCategory.ai,
+        'Claude (Anthropic) API error (${response.statusCode}): ${response.body}',
+      );
+      throw Exception(
+        'Claude (Anthropic) API error (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final content = decoded['content'] as List<dynamic>? ?? const [];
+    final buffer = StringBuffer();
+    for (final block in content) {
+      if (block is Map<String, dynamic> && block['type'] == 'text') {
+        buffer.write(block['text'] as String? ?? '');
+      }
+    }
+    return buffer.toString().trim();
+  }
+
+  Future<AiEmailClassification> _classifyWithClaude({
+    required GmailMessageData email,
+    required String apiKey,
+  }) async {
+    final rawText = await _postClaudeMessages(
+      apiKey: apiKey,
+      prompt: _buildSinglePrompt(email),
+    );
+    if (rawText.isEmpty) return classifyWithRules(email);
+    return _parseSingleJsonResponse(rawText);
+  }
+
+  Future<Map<String, AiEmailClassification>> _classifyBatchWithClaude({
+    required List<GmailMessageData> emails,
+    required String apiKey,
+  }) async {
+    final rawText = await _postClaudeMessages(
+      apiKey: apiKey,
+      prompt: _buildBatchPrompt(emails, wrapInItemsObject: false),
+    );
+    if (rawText.isEmpty) {
+      return {for (final e in emails) e.id: classifyWithRules(e)};
+    }
+    return _parseBatchJsonResponse(rawText, emails);
   }
 
   /// Offline keyword-based fallback classifier (no AI API required).
   static AiEmailClassification classifyWithRules(GmailMessageData email) {
-    final text = '${email.subject} ${email.bodyText}'.toLowerCase();
-
-    // Skip obvious job alert digests / newsletters.
-    if (text.contains('jobs you might like') ||
-        text.contains('new jobs matching') ||
-        text.contains('job alert') ||
-        text.contains('recommended jobs') ||
-        text.contains('top job picks')) {
+    if (email.isSentOnly) {
       return const AiEmailClassification(
         isJobEmail: false,
         company: '',
         role: '',
         status: JobStatus.applied,
-        summary: 'Job alert digest ignored',
+        summary: 'Outgoing sent message ignored',
+        confidence: 0.9,
+      );
+    }
+
+    final text = '${email.subject}\n${email.bodyText}'.toLowerCase();
+
+    // Skip obvious job alert digests, surveys, talent-network promos, and newsletters.
+    if (text.contains('jobs you might like') ||
+        text.contains('new jobs matching') ||
+        text.contains('job alert') ||
+        text.contains('recommended jobs') ||
+        text.contains('top job picks') ||
+        text.contains('candidate experience survey') ||
+        text.contains('application experience survey') ||
+        text.contains('join our talent network') ||
+        text.contains('join our talent community')) {
+      return const AiEmailClassification(
+        isJobEmail: false,
+        company: '',
+        role: '',
+        status: JobStatus.applied,
+        summary: 'Job alert digest or survey ignored',
         confidence: 0.9,
       );
     }
@@ -501,26 +968,46 @@ Body: ${email.bodyText}
       'pleased to offer',
       'excited to offer',
       'offer letter',
+      'offer of employment',
+      'formal offer',
     ];
     const rejectPhrases = [
       'unfortunately',
       'not be moving forward',
       'not moving forward',
+      'will not be moving forward',
+      "won't be moving forward",
       'decided not to move forward',
       'move forward with other',
+      'moving forward with other',
       'pursuing other candidates',
       'other candidates',
       'other applicants',
       'decided not to proceed',
+      'not be advancing',
+      'unable to advance',
+      'regret to inform',
+      'no longer under consideration',
+      'no longer being considered',
       'position has been filled',
+      'filled the position',
+      'role has been closed',
+      'position has been cancelled',
       'not selected',
+      'not a match',
+      'unable to offer you',
     ];
     const interviewPhrases = [
       'interview',
+      'phone screen',
+      'technical screen',
+      'hiring manager',
       'schedule a call',
       'speak with you',
       'chat with our team',
       'meet with',
+      'calendly.com/',
+      'goodtime.io/',
     ];
     const testPhrases = [
       'assessment',
@@ -529,14 +1016,24 @@ Body: ${email.bodyText}
       'hackerrank',
       'codility',
       'codesignal',
+      'coderpad',
+      'qualified.io',
+      'pymetrics',
+      'hirevue',
       'take-home',
     ];
     const appliedPhrases = [
       'thank you for applying',
       'thanks for applying',
+      'thank you for taking the time to apply',
+      'thank you for submitting your application',
+      'thanks for submitting your application',
       'application was sent',
+      'application submitted',
       'application received',
+      'application has been received',
       'received your application',
+      'received your submission',
       'we received your resume',
     ];
 
@@ -574,7 +1071,7 @@ Body: ${email.bodyText}
     }
 
     final company = _guessCompanyFromSender(email.from, email.subject);
-    final role = _guessRoleFromSubject(email.subject);
+    final role = _guessRoleFromSubject(email.subject, company: company);
     final evidence = _extractMatchingSentence(email.bodyText, matchedPhrases);
 
     return AiEmailClassification(
@@ -592,13 +1089,13 @@ Body: ${email.bodyText}
     String bodyText,
     List<String> phrases,
   ) {
-    final normalized = bodyText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final normalized = bodyText.replaceAll(RegExp(r'\r\n?'), '\n').trim();
     if (normalized.isEmpty) return '';
-    final sentences = normalized.split(RegExp(r'(?<=[.!?])\s+'));
-    for (final s in sentences) {
+    final segments = normalized.split(RegExp(r'\n+|(?<=[.!?])\s+'));
+    for (final s in segments) {
       final lower = s.toLowerCase();
       if (phrases.any(lower.contains)) {
-        final clean = s.trim();
+        final clean = s.replaceAll(RegExp(r'\s+'), ' ').trim();
         return clean.length > 200 ? '${clean.substring(0, 197)}...' : clean;
       }
     }
@@ -611,10 +1108,21 @@ Body: ${email.bodyText}
       final rawName = displayMatch.group(1)!.trim();
       final cleaned = rawName
           .replaceAll(
-            RegExp(r'\b(recruiting|talent|careers|jobs|hr|team|no-reply|noreply)\b',
-                caseSensitive: false),
+            RegExp(
+              r'\bvia\s+(greenhouse|lever|workday|smartrecruiters|ashby|icims|linkedin|indeed|workable|rippling)\b',
+              caseSensitive: false,
+            ),
             '',
           )
+          .replaceAll(
+            RegExp(
+              r'\b(recruiting|recruitment|talent acquisition|talent|careers|jobs|hr|hiring team|team|no-reply|noreply|notifications)\b',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceAll(RegExp(r'^[\s\-–|:]+|[\s\-–|:]+$'), '')
           .trim();
       if (cleaned.isNotEmpty) return cleaned;
     }
@@ -622,13 +1130,27 @@ Body: ${email.bodyText}
     final domainMatch = RegExp(r'@([a-zA-Z0-9-]+)\.').firstMatch(from);
     if (domainMatch != null) {
       final domain = domainMatch.group(1)!;
-      if (!{'gmail', 'yahoo', 'outlook', 'greenhouse', 'lever', 'workday', 'linkedin'}
-          .contains(domain.toLowerCase())) {
+      if (!{
+        'gmail',
+        'yahoo',
+        'outlook',
+        'greenhouse',
+        'greenhouse-mail',
+        'lever',
+        'workday',
+        'myworkday',
+        'linkedin',
+        'indeed',
+        'smartrecruiters',
+        'ashbyhq',
+        'icims',
+        'workablemail',
+      }.contains(domain.toLowerCase())) {
         return domain[0].toUpperCase() + domain.substring(1);
       }
     }
 
-    final atMatch = RegExp(r'\bat\s+([A-Z][A-Za-z0-9& ]{1,30})').firstMatch(subject);
+    final atMatch = RegExp(r'\bat\s+([A-Z][A-Za-z0-9& .]{1,30})').firstMatch(subject);
     if (atMatch != null) {
       return atMatch.group(1)!.trim();
     }
@@ -636,19 +1158,47 @@ Body: ${email.bodyText}
     return 'Unknown Company';
   }
 
-  static String _guessRoleFromSubject(String subject) {
-    final forMatch =
-        RegExp(r'\bfor\s+(?:the\s+)?([^–\-|]{3,45})', caseSensitive: false)
-            .firstMatch(subject);
-    if (forMatch != null) {
-      return forMatch.group(1)!.trim();
+  static String _guessRoleFromSubject(
+    String subject, {
+    String company = '',
+  }) {
+    final cleanedSubject = subject.replaceAll(
+      RegExp(
+        r'\b(?:thank you|thanks)\s+for\s+(?:taking\s+the\s+time\s+to\s+)?(?:applying|submitting)(?:\s+(?:to|for))?',
+        caseSensitive: false,
+      ),
+      'application for',
+    );
+    final specificMatch = RegExp(
+      r'\b(?:application|applied|interview(?:ing)?|assessment|role|position)\s+for\s+(?:the\s+)?([^–\-|,\n]{3,60})',
+      caseSensitive: false,
+    ).firstMatch(cleanedSubject);
+    final rawRole = specificMatch?.group(1) ??
+        RegExp(r'\bfor\s+(?:the\s+)?([^–\-|,\n]{3,55})', caseSensitive: false)
+            .firstMatch(cleanedSubject)
+            ?.group(1);
+    if (rawRole != null) {
+      final trimmed = rawRole
+          .replaceFirst(
+            RegExp(r'^(?:applying|applied)\s+(?:for|to)\s+(?:the\s+)?',
+                caseSensitive: false),
+            '',
+          )
+          .replaceFirst(RegExp(r'\s+(?:at|with)\s+[A-Z].*$'), '')
+          .replaceFirst(RegExp(r'\s+(?:position|role)$', caseSensitive: false), '')
+          .trim();
+      if (company.isNotEmpty &&
+          trimmed.toLowerCase() == company.trim().toLowerCase()) {
+        return 'General Role';
+      }
+      return JobApplication.sanitizeRole(trimmed);
     }
     return 'General Role';
   }
 
   /// Deterministically extracts meeting/assessment links, applicant portal URLs,
-  /// human recruiter contacts, and relative deadlines so both Gemini & Basic Mode
-  /// surface actionable details reliably without hallucinating links.
+  /// human recruiter contacts, and relative deadlines so all AI providers &
+  /// Basic Mode surface actionable details reliably without hallucinating links.
   static AiEmailClassification enrichWithEmailDetails(
     AiEmailClassification base,
     GmailMessageData email,
@@ -671,15 +1221,26 @@ Body: ${email.bodyText}
 
     for (final url in urlMatches) {
       final lower = url.toLowerCase();
+      if (lower.contains('unsubscribe') ||
+          lower.contains('privacy-policy') ||
+          lower.contains('linkedin.com/legal')) {
+        continue;
+      }
       if (detectedMeeting == null &&
           (lower.contains('zoom.us') ||
               lower.contains('meet.google.com') ||
               lower.contains('teams.microsoft.com') ||
               lower.contains('webex.com') ||
+              lower.contains('calendly.com') ||
+              lower.contains('goodtime.io') ||
               lower.contains('hackerrank.com') ||
               lower.contains('codility.com') ||
               lower.contains('codesignal.com') ||
+              lower.contains('coderpad.io') ||
+              lower.contains('qualified.io') ||
               lower.contains('hirevue.com') ||
+              lower.contains('modernhire.com') ||
+              lower.contains('sparkhire.com') ||
               lower.contains('karat.com'))) {
         detectedMeeting = url;
       } else if (detectedPortal == null &&
@@ -713,10 +1274,18 @@ Body: ${email.bodyText}
           lowerEmail.contains('donotreply') ||
           lowerEmail.contains('do-not-reply') ||
           lowerEmail.contains('notifications') ||
+          lowerEmail.contains('greenhouse-mail.io') ||
+          lowerEmail.contains('workday.com') ||
+          lowerEmail.contains('myworkday.com') ||
+          lowerEmail.contains('icims.com') ||
+          lowerEmail.contains('smartrecruiters.com') ||
           lowerEmail.startsWith('careers@') ||
           lowerEmail.startsWith('jobs@') ||
           lowerEmail.startsWith('talent@') ||
           lowerEmail.startsWith('recruiting@') ||
+          lowerEmail.startsWith('auto@') ||
+          lowerEmail.startsWith('updates@') ||
+          lowerEmail.startsWith('mailer@') ||
           lowerName.contains('recruiting team') ||
           lowerName.contains('talent acquisition');
 

@@ -97,6 +97,7 @@ class JobScannerService {
     required TracklyCloudData currentData,
     required AiProviderType aiProvider,
     required String apiKey,
+    String copilotEndpoint = '',
     DateTime? nowOverride,
     void Function(ScanProgress progress)? onProgress,
     Future<void> Function(TracklyCloudData partialData)? onCheckpoint,
@@ -172,6 +173,143 @@ class JobScannerService {
     }
 
     const fetchBatchSize = 3;
+    final classifyBatchSize = aiProvider == AiProviderType.rulesOnly ? 1 : 3;
+    final pendingAiCandidates = <GmailMessageData>[];
+
+    Future<void> saveCheckpointIfNeeded() async {
+      if (onCheckpoint != null && newlyFingerprinted > 0) {
+        workingJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+        await onCheckpoint(
+          currentData.copyWith(
+            updatedAt: DateTime.now(),
+            jobs: List<JobApplication>.from(workingJobs),
+            fingerprints:
+                Map<String, EmailFingerprint>.from(workingFingerprints),
+          ),
+        );
+      }
+    }
+
+    Future<void> flushAiCandidates() async {
+      if (pendingAiCandidates.isEmpty) return;
+      final batch = List<GmailMessageData>.from(pendingAiCandidates);
+      pendingAiCandidates.clear();
+
+      analyzedWithAi += batch.length;
+      onProgress?.call(ScanProgress(
+        totalListed: messageIds.length,
+        skippedFingerprinted: skippedFingerprinted,
+        ignoredNonJob: ignoredNonJob,
+        analyzedWithAi: analyzedWithAi,
+        jobsAdded: jobsAdded,
+        jobsUpdated: jobsUpdated,
+        message:
+            'Analyzing ${batch.length} candidate email(s) with ${aiProvider.displayName}...',
+      ));
+
+      final classifications = await _aiClassifier.classifyEmailBatch(
+        emails: batch,
+        provider: aiProvider,
+        apiKey: apiKey,
+        copilotEndpoint: copilotEndpoint,
+      );
+
+      for (final email in batch) {
+        final hash = EmailFingerprint.computeHash(
+          messageId: email.id,
+          subject: email.subject,
+          internalDateMs: email.internalDateMs,
+        );
+        final result = classifications[email.id];
+        if (result == null ||
+            !result.isJobEmail ||
+            result.company.trim().isEmpty) {
+          workingFingerprints[email.id] = EmailFingerprint(
+            messageId: email.id,
+            contentHash: hash,
+            scannedAt: now,
+            outcome: FingerprintOutcome.ignored,
+          );
+          newlyFingerprinted++;
+          ignoredNonJob++;
+          continue;
+        }
+
+        final cleanResultRole = JobApplication.sanitizeRole(result.role);
+        final matchIndex = _findMatchingJobIndex(
+          jobs: workingJobs,
+          threadId: email.threadId,
+          company: result.company,
+          role: cleanResultRole,
+        );
+
+        late final String matchedJobId;
+        if (matchIndex >= 0) {
+          final existing = workingJobs[matchIndex];
+          matchedJobId = existing.id;
+          workingJobs[matchIndex] = _applyEmailUpdate(
+            existing: existing,
+            email: email,
+            classification: result,
+          );
+          jobsUpdated++;
+        } else {
+          matchedJobId = 'job_${email.id}';
+          final newJob = JobApplication(
+            id: matchedJobId,
+            company: result.company.trim(),
+            role: cleanResultRole,
+            status: result.status,
+            appliedDate: email.receivedAt,
+            lastUpdated: email.receivedAt,
+            latestNote: result.summary.isNotEmpty
+                ? result.summary
+                : 'Status: ${result.status.label}',
+            companyDomain: JobApplication.inferCompanyDomain(
+              result.company,
+              emailFrom: email.from,
+            ),
+            nextDeadline: result.nextDeadline,
+            nextDeadlineLabel: result.deadlineLabel,
+            meetingUrl: result.meetingUrl,
+            recruiterName: result.recruiterName,
+            recruiterEmail: result.recruiterEmail,
+            portalUrl: result.portalUrl,
+            sourceThreadId: email.threadId,
+            lastEmailSubject: email.subject,
+            timeline: [
+              JobTimelineEvent(
+                status: result.status,
+                date: email.receivedAt,
+                note: result.summary,
+                evidenceQuote: result.evidenceQuote.isNotEmpty
+                    ? result.evidenceQuote
+                    : null,
+                emailSubject: email.subject,
+                emailId: email.id,
+              ),
+            ],
+          );
+          workingJobs.add(newJob);
+          if (email.threadId.isNotEmpty) {
+            trackedThreadIds.add(email.threadId);
+          }
+          jobsAdded++;
+        }
+
+        workingFingerprints[email.id] = EmailFingerprint(
+          messageId: email.id,
+          contentHash: hash,
+          scannedAt: now,
+          outcome: FingerprintOutcome.processed,
+          matchedJobId: matchedJobId,
+        );
+        newlyFingerprinted++;
+      }
+
+      await saveCheckpointIfNeeded();
+    }
+
     try {
       if (isCancelled?.call() == true) {
         throw const ScanCancelledException();
@@ -204,7 +342,7 @@ class JobScannerService {
           throw const ScanCancelledException();
         }
 
-        final aiCandidates = <GmailMessageData>[];
+        var ignoredInBatch = false;
         for (final email in emails) {
           final hash = EmailFingerprint.computeHash(
             messageId: email.id,
@@ -212,8 +350,8 @@ class JobScannerService {
             internalDateMs: email.internalDateMs,
           );
 
-          // Respect exact local start date boundary.
-          if (email.receivedAt.isBefore(normalizedStart)) {
+          // Respect exact local start date boundary or purely outgoing SENT messages.
+          if (email.receivedAt.isBefore(normalizedStart) || email.isSentOnly) {
             workingFingerprints[email.id] = EmailFingerprint(
               messageId: email.id,
               contentHash: hash,
@@ -222,6 +360,7 @@ class JobScannerService {
             );
             newlyFingerprinted++;
             ignoredNonJob++;
+            ignoredInBatch = true;
             continue;
           }
 
@@ -237,136 +376,17 @@ class JobScannerService {
             );
             newlyFingerprinted++;
             ignoredNonJob++;
+            ignoredInBatch = true;
             continue;
           }
 
-          aiCandidates.add(email);
+          pendingAiCandidates.add(email);
         }
 
-        if (aiCandidates.isNotEmpty) {
-          analyzedWithAi += aiCandidates.length;
-          onProgress?.call(ScanProgress(
-            totalListed: messageIds.length,
-            skippedFingerprinted: skippedFingerprinted,
-            ignoredNonJob: ignoredNonJob,
-            analyzedWithAi: analyzedWithAi,
-            jobsAdded: jobsAdded,
-            jobsUpdated: jobsUpdated,
-            message:
-                'Analyzing ${aiCandidates.length} candidate email(s) with ${aiProvider.displayName}...',
-          ));
-
-          final classifications = await _aiClassifier.classifyEmailBatch(
-            emails: aiCandidates,
-            provider: aiProvider,
-            apiKey: apiKey,
-          );
-
-          for (final email in aiCandidates) {
-            final hash = EmailFingerprint.computeHash(
-              messageId: email.id,
-              subject: email.subject,
-              internalDateMs: email.internalDateMs,
-            );
-            final result = classifications[email.id];
-            if (result == null ||
-                !result.isJobEmail ||
-                result.company.trim().isEmpty) {
-              workingFingerprints[email.id] = EmailFingerprint(
-                messageId: email.id,
-                contentHash: hash,
-                scannedAt: now,
-                outcome: FingerprintOutcome.ignored,
-              );
-              newlyFingerprinted++;
-              ignoredNonJob++;
-              continue;
-            }
-
-            final matchIndex = _findMatchingJobIndex(
-              jobs: workingJobs,
-              threadId: email.threadId,
-              company: result.company,
-              role: result.role,
-            );
-
-            late final String matchedJobId;
-            if (matchIndex >= 0) {
-              final existing = workingJobs[matchIndex];
-              matchedJobId = existing.id;
-              workingJobs[matchIndex] = _applyEmailUpdate(
-                existing: existing,
-                email: email,
-                classification: result,
-              );
-              jobsUpdated++;
-            } else {
-              matchedJobId = 'job_${email.id}';
-              final cleanRole =
-                  result.role.isEmpty ? 'General Role' : result.role;
-              final newJob = JobApplication(
-                id: matchedJobId,
-                company: result.company,
-                role: cleanRole,
-                status: result.status,
-                appliedDate: email.receivedAt,
-                lastUpdated: email.receivedAt,
-                latestNote: result.summary.isNotEmpty
-                    ? result.summary
-                    : 'Status: ${result.status.label}',
-                companyDomain: JobApplication.inferCompanyDomain(
-                  result.company,
-                  emailFrom: email.from,
-                ),
-                nextDeadline: result.nextDeadline,
-                nextDeadlineLabel: result.deadlineLabel,
-                meetingUrl: result.meetingUrl,
-                recruiterName: result.recruiterName,
-                recruiterEmail: result.recruiterEmail,
-                portalUrl: result.portalUrl,
-                sourceThreadId: email.threadId,
-                lastEmailSubject: email.subject,
-                timeline: [
-                  JobTimelineEvent(
-                    status: result.status,
-                    date: email.receivedAt,
-                    note: result.summary,
-                    evidenceQuote: result.evidenceQuote.isNotEmpty
-                        ? result.evidenceQuote
-                        : null,
-                    emailSubject: email.subject,
-                    emailId: email.id,
-                  ),
-                ],
-              );
-              workingJobs.add(newJob);
-              if (email.threadId.isNotEmpty) {
-                trackedThreadIds.add(email.threadId);
-              }
-              jobsAdded++;
-            }
-
-            workingFingerprints[email.id] = EmailFingerprint(
-              messageId: email.id,
-              contentHash: hash,
-              scannedAt: now,
-              outcome: FingerprintOutcome.processed,
-              matchedJobId: matchedJobId,
-            );
-            newlyFingerprinted++;
-          }
-        }
-
-        if (onCheckpoint != null && newlyFingerprinted > 0) {
-          workingJobs.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
-          await onCheckpoint(
-            currentData.copyWith(
-              updatedAt: DateTime.now(),
-              jobs: List<JobApplication>.from(workingJobs),
-              fingerprints:
-                  Map<String, EmailFingerprint>.from(workingFingerprints),
-            ),
-          );
+        if (pendingAiCandidates.length >= classifyBatchSize) {
+          await flushAiCandidates();
+        } else if (ignoredInBatch) {
+          await saveCheckpointIfNeeded();
         }
 
         if (batchPause > Duration.zero && end < unprintedIds.length) {
@@ -375,6 +395,13 @@ class JobScannerService {
           }
           await Future<void>.delayed(batchPause);
         }
+      }
+
+      if (pendingAiCandidates.isNotEmpty) {
+        if (isCancelled?.call() == true) {
+          throw const ScanCancelledException();
+        }
+        await flushAiCandidates();
       }
     } catch (e) {
       AppLogger.instance.error(
@@ -453,19 +480,24 @@ class JobScannerService {
       updatedTimeline.sort((a, b) => a.date.compareTo(b.date));
     }
 
+    final isNewerEmail = email.receivedAt.isAfter(existing.lastUpdated);
+    final incomingRank = classification.status.progressionRank;
+    final existingRank = existing.status.progressionRank;
+    final reopensRejected = existing.status == JobStatus.rejected &&
+        isNewerEmail &&
+        (classification.status == JobStatus.interview ||
+            classification.status == JobStatus.offer);
     final shouldAdvanceStatus =
-        classification.status.progressionRank >= existing.status.progressionRank ||
-            email.receivedAt.isAfter(existing.lastUpdated);
+        incomingRank >= existingRank || reopensRejected;
 
     final nextStatus =
         shouldAdvanceStatus ? classification.status : existing.status;
 
-    final nextRole = (existing.role == 'General Role' || existing.role.isEmpty) &&
-            classification.role.isNotEmpty
-        ? classification.role
+    final incomingCleanRole = JobApplication.sanitizeRole(classification.role);
+    final nextRole = JobApplication.isPlaceholderRole(existing.role) &&
+            !JobApplication.isPlaceholderRole(incomingCleanRole)
+        ? incomingCleanRole
         : existing.role;
-
-    final isNewerEmail = email.receivedAt.isAfter(existing.lastUpdated);
 
     return existing.copyWith(
       role: nextRole,
@@ -474,9 +506,10 @@ class JobScannerService {
           ? email.receivedAt
           : existing.appliedDate,
       lastUpdated: isNewerEmail ? email.receivedAt : existing.lastUpdated,
-      latestNote: isNewerEmail && classification.summary.isNotEmpty
-          ? classification.summary
-          : existing.latestNote,
+      latestNote:
+          (isNewerEmail || shouldAdvanceStatus) && classification.summary.isNotEmpty
+              ? classification.summary
+              : existing.latestNote,
       companyDomain: existing.companyDomain ??
           JobApplication.inferCompanyDomain(
             existing.company,
@@ -507,35 +540,91 @@ class JobScannerService {
       if (byThread >= 0) return byThread;
     }
 
-    final targetCompany = _normalize(company);
-    final targetRole = _normalize(role);
+    final targetCompany = _normalizeCompany(company);
+    final cleanRole = JobApplication.sanitizeRole(role);
+    final hasSpecificIncomingRole = !JobApplication.isPlaceholderRole(cleanRole);
     if (targetCompany.isEmpty) return -1;
 
     final companyMatches = <int>[];
     for (var i = 0; i < jobs.length; i++) {
-      final jobCompany = _normalize(jobs[i].company);
-      if (jobCompany == targetCompany ||
-          jobCompany.contains(targetCompany) ||
-          targetCompany.contains(jobCompany)) {
+      final jobCompany = _normalizeCompany(jobs[i].company);
+      if (_companiesMatch(jobCompany, targetCompany)) {
         companyMatches.add(i);
       }
     }
 
     if (companyMatches.isEmpty) return -1;
-    if (companyMatches.length == 1) return companyMatches.first;
 
-    // Multiple applications at the same company -> match by role text.
+    if (hasSpecificIncomingRole) {
+      for (final idx in companyMatches) {
+        if (_rolesCompatible(jobs[idx].role, cleanRole)) {
+          return idx;
+        }
+      }
+      // Match an existing placeholder card ("General Role") if one exists,
+      // otherwise keep distinct specific roles at the same company separate.
+      for (final idx in companyMatches) {
+        if (JobApplication.isPlaceholderRole(jobs[idx].role)) {
+          return idx;
+        }
+      }
+      return -1;
+    }
+
+    // Generic-role update (e.g., polite company-wide rejection email):
+    // prefer an open/non-rejected application at that company first.
     for (final idx in companyMatches) {
-      final jobRole = _normalize(jobs[idx].role);
-      if (targetRole.isNotEmpty &&
-          (jobRole == targetRole ||
-              jobRole.contains(targetRole) ||
-              targetRole.contains(jobRole))) {
+      if (jobs[idx].status != JobStatus.rejected) {
         return idx;
       }
     }
-
     return companyMatches.first;
+  }
+
+  static bool _companiesMatch(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    final shorter = a.length <= b.length ? a : b;
+    final longer = a.length <= b.length ? b : a;
+    return shorter.length >= 5 && longer.contains(shorter);
+  }
+
+  static bool _rolesCompatible(String existingRole, String incomingRole) {
+    final normA = _normalize(JobApplication.sanitizeRole(existingRole));
+    final normB = _normalize(JobApplication.sanitizeRole(incomingRole));
+    if (normA.isEmpty || normB.isEmpty) return false;
+    if (normA == normB) return true;
+    final shorter = normA.length <= normB.length ? normA : normB;
+    final longer = normA.length <= normB.length ? normB : normA;
+    if (shorter.length >= 5 && longer.contains(shorter)) return true;
+
+    final tokensA = _meaningfulRoleTokens(existingRole);
+    final tokensB = _meaningfulRoleTokens(incomingRole);
+    if (tokensA.isEmpty || tokensB.isEmpty) return false;
+    final overlap = tokensA.intersection(tokensB).length;
+    final minLen =
+        tokensA.length < tokensB.length ? tokensA.length : tokensB.length;
+    return overlap >= 2 && overlap == minLen;
+  }
+
+  static Set<String> _meaningfulRoleTokens(String role) {
+    const stopWords = {'the', 'a', 'an', 'and', 'or', 'of', 'for', 'at', 'in', 'to'};
+    return role
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((t) => t.length >= 2 && !stopWords.contains(t))
+        .toSet();
+  }
+
+  static String _normalizeCompany(String input) {
+    final withoutSuffix = input.toLowerCase().replaceAll(
+          RegExp(
+            r'\b(inc|llc|ltd|corp|corporation|group|holdings|technologies|technology|solutions|co|gmbh|plc|lp|llp)\b\.?',
+          ),
+          '',
+        );
+    final collapsed = _normalize(withoutSuffix);
+    return collapsed.isNotEmpty ? collapsed : _normalize(input);
   }
 
   static String _normalize(String input) {

@@ -80,10 +80,17 @@ class SettingsService {
     await _saveMap(map);
   }
 
+  static const defaultCopilotEndpoint =
+      'https://models.github.ai/inference/chat/completions';
+
   Future<String> loadCopilotEndpoint() async {
     final map = await _loadMap();
-    return map[_keyCopilotEndpoint] as String? ??
-        'https://models.inference.ai.azure.com/chat/completions';
+    final saved = (map[_keyCopilotEndpoint] as String? ?? '').trim();
+    if (saved.isEmpty ||
+        saved == 'https://models.inference.ai.azure.com/chat/completions') {
+      return defaultCopilotEndpoint;
+    }
+    return saved;
   }
 
   Future<void> saveCopilotEndpoint(String endpoint) async {

@@ -664,5 +664,310 @@ void main() {
       expect(notable.map((j) => j.id), containsAll(['j_prio', 'j_new_int']));
       expect(notable.map((j) => j.id), isNot(contains('j_applied')));
     });
+
+    test('ChatGPT, Claude, and Copilot (GitHub Models & Azure) classify emails cleanly', () async {
+      final sampleEmail = GmailMessageData(
+        id: 'm_multi',
+        threadId: 't_multi',
+        subject: 'Interview invitation from Figma for Product Designer',
+        from: 'Alex Rivera <alex@figma.com>',
+        snippet: 'Schedule your interview',
+        bodyText: 'Hi, we would love to schedule an interview via https://zoom.us/j/998877.',
+        receivedAt: DateTime(2026, 12, 9, 10, 0),
+        internalDateMs: '1',
+      );
+
+      final openAiModelsAttempted = <String>[];
+      final mockClient = MockClient((request) async {
+        final url = request.url.toString();
+        if (url == 'https://api.openai.com/v1/chat/completions') {
+          expect(request.headers['Authorization'], 'Bearer sk-openai-test');
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final model = body['model'] as String;
+          openAiModelsAttempted.add(model);
+          if (model == 'gpt-4.1-mini') {
+            return http.Response('{"error":{"code":"model_not_found"}}', 404);
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      'isJobEmail': true,
+                      'company': 'Figma',
+                      'role': 'Product Designer',
+                      'status': 'interview',
+                      'summary': 'Invited to Figma design interview',
+                      'confidence': 0.94,
+                    }),
+                  },
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (url == 'https://api.anthropic.com/v1/messages') {
+          expect(request.headers['x-api-key'], 'sk-ant-test');
+          expect(request.headers['anthropic-version'], '2023-06-01');
+          return http.Response(
+            jsonEncode({
+              'content': [
+                {
+                  'type': 'text',
+                  'text': '```json\n${jsonEncode({
+                    'isJobEmail': true,
+                    'company': 'Figma',
+                    'role': 'Product Designer',
+                    'status': 'interview',
+                    'summary': 'Interview invite from Figma',
+                    'confidence': 0.95,
+                  })}\n```',
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (url == 'https://models.github.ai/inference/chat/completions') {
+          expect(request.headers['Authorization'], 'Bearer github_pat_test');
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['model'], 'openai/gpt-4.1-mini');
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      'items': [
+                        {
+                          'id': 'm_multi',
+                          'isJobEmail': true,
+                          'company': 'Figma',
+                          'role': 'Product Designer',
+                          'status': 'interview',
+                          'summary': 'Scheduled interview call',
+                          'confidence': 0.91,
+                        },
+                      ],
+                    }),
+                  },
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (url.contains('mycorp.openai.azure.com')) {
+          expect(request.headers['api-key'], 'azure-key-123');
+          expect(request.headers.containsKey('Authorization'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      'isJobEmail': true,
+                      'company': 'Figma',
+                      'role': 'Product Designer',
+                      'status': 'interview',
+                      'summary': 'Azure Copilot interview result',
+                      'confidence': 0.9,
+                    }),
+                  },
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        return http.Response('Unexpected $url', 404);
+      });
+
+      final classifier = AiClassifierService(
+        client: mockClient,
+        initialRetryDelay: Duration.zero,
+      );
+
+      final chatGptRes = await classifier.classifyEmail(
+        email: sampleEmail,
+        provider: AiProviderType.chatgpt,
+        apiKey: 'sk-openai-test',
+      );
+      expect(openAiModelsAttempted, ['gpt-4.1-mini', 'gpt-4o-mini']);
+      expect(chatGptRes.status, JobStatus.interview);
+      expect(chatGptRes.meetingUrl, 'https://zoom.us/j/998877');
+
+      final claudeRes = await classifier.classifyEmail(
+        email: sampleEmail,
+        provider: AiProviderType.claude,
+        apiKey: 'sk-ant-test',
+      );
+      expect(claudeRes.company, 'Figma');
+      expect(claudeRes.status, JobStatus.interview);
+
+      final ghBatch = await classifier.classifyEmailBatch(
+        emails: [
+          sampleEmail,
+          GmailMessageData(
+            id: 'm_2',
+            threadId: 't_2',
+            subject: 'Newsletter',
+            from: 'news@example.com',
+            snippet: 'Digest',
+            bodyText: 'News',
+            receivedAt: DateTime(2026, 12, 9),
+            internalDateMs: '2',
+          ),
+        ],
+        provider: AiProviderType.copilot,
+        apiKey: 'github_pat_test',
+      );
+      expect(ghBatch['m_multi']?.status, JobStatus.interview);
+
+      final azureRes = await classifier.classifyEmail(
+        email: sampleEmail,
+        provider: AiProviderType.copilot,
+        apiKey: 'azure-key-123',
+        copilotEndpoint:
+            'https://mycorp.openai.azure.com/openai/deployments/gpt4/chat/completions?api-version=2024-08-01-preview',
+      );
+      expect(azureRes.summary, 'Azure Copilot interview result');
+    });
+
+    test('Accuracy review: separates distinct roles at same company, blocks status regression, and filters outgoing/survey noise', () async {
+      // 1. Outgoing SENT-only message & candidate experience surveys are ignored.
+      final sentFollowUp = GmailMessageData(
+        id: 'm_sent',
+        threadId: 'thr_1',
+        subject: 'Thank you for interviewing me today',
+        from: 'Ashok <ashok@gmail.com>',
+        snippet: 'Thank you for interviewing me',
+        bodyText: 'Thank you for the interview today!',
+        receivedAt: DateTime(2026, 12, 9),
+        internalDateMs: '1',
+        isSentOnly: true,
+      );
+      expect(GmailService.looksPotentiallyJobRelated(sentFollowUp), isFalse);
+
+      final surveyEmail = GmailMessageData(
+        id: 'm_survey',
+        threadId: 'thr_survey',
+        subject: 'How was your application experience at BlackRock?',
+        from: 'BlackRock <careers@blackrock.com>',
+        snippet: 'Share feedback',
+        bodyText: 'Please complete this quick candidate experience survey.',
+        receivedAt: DateTime(2026, 12, 9),
+        internalDateMs: '2',
+      );
+      expect(GmailService.looksPotentiallyJobRelated(surveyEmail), isFalse);
+
+      // 2. HTML <br>/entities decode preserving head & tail without truncating footer text.
+      final longPaddedAppliedHtml =
+          '<p>Welcome to BlackRock Recruiting</p>'
+          '${'Header spacer information. ' * 160}'
+          '<p>Application received &amp; currently under review for Product Manager.</p>';
+      final mockClient = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('/gmail/v1/users/me/messages?')) {
+          return http.Response(
+            jsonEncode({
+              'messages': [
+                {'id': 'msg_late_applied', 'threadId': 'thr_pm'},
+                {'id': 'msg_second_role', 'threadId': 'thr_swe'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (url.endsWith('/gmail/v1/users/me/messages/msg_late_applied?format=full')) {
+          return http.Response(
+            jsonEncode({
+              'id': 'msg_late_applied',
+              'threadId': 'thr_pm',
+              'labelIds': ['INBOX'],
+              'internalDate': DateTime(2026, 12, 9).millisecondsSinceEpoch.toString(),
+              'snippet': 'Thank you for applying',
+              'payload': {
+                'headers': [
+                  {'name': 'Subject', 'value': 'Thank you for applying for Product Manager at BlackRock'},
+                  {'name': 'From', 'value': 'BlackRock Recruiting <jobs@blackrock.com>'},
+                ],
+                'mimeType': 'text/html',
+                'body': {'data': _b64(longPaddedAppliedHtml)},
+              },
+            }),
+            200,
+          );
+        }
+        if (url.endsWith('/gmail/v1/users/me/messages/msg_second_role?format=full')) {
+          return http.Response(
+            jsonEncode({
+              'id': 'msg_second_role',
+              'threadId': 'thr_swe',
+              'labelIds': ['INBOX'],
+              'internalDate': DateTime(2026, 12, 8).millisecondsSinceEpoch.toString(),
+              'snippet': 'Application received for Software Engineer Intern',
+              'payload': {
+                'headers': [
+                  {'name': 'Subject', 'value': 'Thank you for applying for Software Engineer Intern'},
+                  {'name': 'From', 'value': 'BlackRock Recruiting <jobs@blackrock.com>'},
+                ],
+                'mimeType': 'text/plain',
+                'body': {
+                  'data': _b64('Thank you for applying for Software Engineer Intern at BlackRock.'),
+                },
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final gmail = GmailService(client: mockClient, initialRetryDelay: Duration.zero);
+      final fetched = await gmail.fetchMessage(accessToken: 'tok', messageId: 'msg_late_applied');
+      expect(fetched.bodyText, contains('Application received & currently under review'));
+
+      // 3. Separate distinct roles at same company & do NOT demote existing Interview back to Applied.
+      final existingPmInterview = JobApplication(
+        id: 'job_br_pm',
+        company: 'BlackRock Inc.',
+        role: 'Product Manager',
+        status: JobStatus.interview,
+        appliedDate: DateTime(2026, 12, 1),
+        lastUpdated: DateTime(2026, 12, 5),
+        latestNote: 'Invited to interview',
+        sourceThreadId: 'thr_pm',
+      );
+      final scanner = JobScannerService(
+        gmailService: gmail,
+        aiClassifier: AiClassifierService(client: mockClient),
+        batchPause: Duration.zero,
+      );
+      final scanRes = await scanner.runScan(
+        accessToken: 'tok',
+        currentData: TracklyCloudData(
+          scanStartDate: DateTime(2026, 12, 1),
+          updatedAt: DateTime(2026, 12, 5),
+          jobs: [existingPmInterview],
+        ),
+        aiProvider: AiProviderType.rulesOnly,
+        apiKey: '',
+        nowOverride: DateTime(2026, 12, 9),
+      );
+
+      expect(scanRes.updatedData.jobs.length, 2);
+      final pmCard = scanRes.updatedData.jobs.firstWhere((j) => j.id == 'job_br_pm');
+      final sweCard = scanRes.updatedData.jobs.firstWhere((j) => j.id != 'job_br_pm');
+      expect(pmCard.status, JobStatus.interview); // Must NOT regress to Applied!
+      expect(sweCard.role, 'Software Engineer Intern');
+      expect(sweCard.status, JobStatus.applied);
+    });
   });
 }

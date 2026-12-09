@@ -469,6 +469,7 @@ class TracklyController extends ChangeNotifier {
         currentData: data,
         aiProvider: selectedProvider,
         apiKey: activeApiKey,
+        copilotEndpoint: copilotEndpoint,
         isCancelled: () => _scanCancelRequested,
         onProgress: (progress) {
           scanProgress = progress;
@@ -533,19 +534,34 @@ class TracklyController extends ChangeNotifier {
         return ScanTriggerResult.completed;
       }
       AppLogger.instance.error(LogCategory.gmail, 'scanEmails interrupted: ${e.cause}');
-      final isRateLimit = e.cause is GmailRateLimitException ||
+      final isAiRateLimit = e.cause is AiRateLimitException;
+      final isGmailRateLimit = e.cause is GmailRateLimitException ||
           e.cause.toString().toLowerCase().contains('ratelimit') ||
           e.cause.toString().toLowerCase().contains('quota exceeded');
       if (e.newlyFingerprinted > 0 || e.jobsAdded > 0 || e.jobsUpdated > 0) {
-        statusMessage = isRateLimit
-            ? 'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
-              'Gmail API limit paused with ~${e.remainingEmails} left — wait ~30s and tap Scan again.'
-            : 'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
-              'Network paused with ~${e.remainingEmails} left — tap Scan again to finish.';
+        if (isAiRateLimit) {
+          statusMessage =
+              'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+              '${selectedProvider.displayName} rate limit paused with ~${e.remainingEmails} left — wait ~30s and tap Scan again.';
+        } else if (isGmailRateLimit) {
+          statusMessage =
+              'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+              'Gmail API limit paused with ~${e.remainingEmails} left — wait ~30s and tap Scan again.';
+        } else {
+          statusMessage =
+              'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+              'Connection interrupted with ~${e.remainingEmails} left — tap Scan again to finish.';
+        }
       } else {
-        errorMessage = isRateLimit
-            ? 'Gmail API temporary rate limit reached. Wait ~30 seconds and tap Scan again.'
-            : 'Network connection dropped during scan. Please check Wi-Fi/data and tap Scan again.';
+        if (isAiRateLimit) {
+          errorMessage = e.cause.toString();
+        } else if (isGmailRateLimit) {
+          errorMessage =
+              'Gmail API temporary rate limit reached. Wait ~30 seconds and tap Scan again.';
+        } else {
+          errorMessage =
+              'Network connection dropped during scan. Please check Wi-Fi/data and tap Scan again.';
+        }
       }
       return ScanTriggerResult.failed;
     } catch (e) {

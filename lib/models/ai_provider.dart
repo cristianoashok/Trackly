@@ -1,6 +1,6 @@
 /// AI API providers supported in Trackly's Settings.
-/// Gemini is wired and active first for free-tier testing; ChatGPT, Claude,
-/// and Copilot are listed with API key persistence ready for future activation.
+/// Gemini, ChatGPT (OpenAI), Claude (Anthropic), Copilot (GitHub Models / Azure),
+/// and offline Rules-only mode are all active for scanning.
 enum AiProviderType {
   gemini,
   chatgpt,
@@ -28,11 +28,11 @@ enum AiProviderType {
       case AiProviderType.gemini:
         return 'Active • Free Tier';
       case AiProviderType.chatgpt:
-        return 'Listed • Coming Next';
+        return 'Active • OpenAI';
       case AiProviderType.claude:
-        return 'Listed • Coming Next';
+        return 'Active • Anthropic';
       case AiProviderType.copilot:
-        return 'Listed • Coming Next';
+        return 'Active • GitHub / Azure';
       case AiProviderType.rulesOnly:
         return 'Offline Keywords';
     }
@@ -43,20 +43,34 @@ enum AiProviderType {
       case AiProviderType.gemini:
         return 'Uses Gemini 3.5 Flash-Lite via Google AI Studio (free tier available).';
       case AiProviderType.chatgpt:
-        return 'Save your OpenAI API key now; connector ready for activation.';
+        return 'Uses GPT-4.1 mini via OpenAI API (falls back to GPT-4o mini if needed).';
       case AiProviderType.claude:
-        return 'Save your Anthropic API key now; connector ready for activation.';
+        return 'Uses Claude Haiku 4.5 via Anthropic Messages API.';
       case AiProviderType.copilot:
-        return 'Uses GitHub Models or Azure OpenAI key (consumer Copilot has no standalone key).';
+        return 'Uses GPT-4.1 mini via GitHub Models (PAT with models:read) or your Azure OpenAI endpoint.';
       case AiProviderType.rulesOnly:
         return 'Keyword matching only — no API key required.';
     }
   }
 
+  String get apiKeyHint {
+    switch (this) {
+      case AiProviderType.gemini:
+        return 'Paste your personal Google AI Studio key (AIza...)';
+      case AiProviderType.chatgpt:
+        return 'Paste your OpenAI API key (sk-...)';
+      case AiProviderType.claude:
+        return 'Paste your Anthropic API key (sk-ant-...)';
+      case AiProviderType.copilot:
+        return 'Paste your GitHub PAT (github_pat_...) or Azure OpenAI key';
+      case AiProviderType.rulesOnly:
+        return '';
+    }
+  }
+
   bool get requiresApiKey => this != AiProviderType.rulesOnly;
 
-  bool get isActiveForScanning =>
-      this == AiProviderType.gemini || this == AiProviderType.rulesOnly;
+  bool get isActiveForScanning => true;
 
   static AiProviderType fromString(String? raw) {
     for (final value in AiProviderType.values) {

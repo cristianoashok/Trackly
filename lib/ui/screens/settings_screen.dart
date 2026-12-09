@@ -554,6 +554,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   selectedProvider,
                   showCancel: hasSavedKey,
                 ),
+              if (selectedProvider == AiProviderType.copilot) ...[
+                const SizedBox(height: 10),
+                Builder(
+                  builder: (_) {
+                    if (_copilotEndpointController.text.trim().isEmpty &&
+                        ctrl.copilotEndpoint.isNotEmpty) {
+                      _copilotEndpointController.text = ctrl.copilotEndpoint;
+                    }
+                    return TextField(
+                      controller: _copilotEndpointController,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Copilot / GitHub Models Endpoint',
+                        hintText:
+                            'https://models.github.ai/inference/chat/completions',
+                        border: OutlineInputBorder(),
+                      ),
+                    );
+                  },
+                ),
+                if (hasSavedKey && !_isReplacingApiKey) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await ctrl.saveCopilotEndpoint(
+                          _copilotEndpointController.text,
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Copilot endpoint updated.'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.link_rounded, size: 18),
+                      label: const Text('Save Endpoint'),
+                    ),
+                  ),
+                ],
+              ],
             ],
           ],
         ),
@@ -576,9 +620,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           obscureText: _obscureApiKey,
           decoration: InputDecoration(
             labelText: '${selectedProvider.displayName} API Key',
-            hintText: selectedProvider == AiProviderType.gemini
-                ? 'Paste your personal Google AI Studio key'
-                : 'Paste your personal API key',
+            hintText: selectedProvider.apiKeyHint,
             border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               icon: Icon(
@@ -589,16 +631,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-        if (selectedProvider == AiProviderType.copilot) ...[
-          const SizedBox(height: 10),
-          TextField(
-            controller: _copilotEndpointController,
-            decoration: const InputDecoration(
-              labelText: 'Copilot / GitHub Models Endpoint',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ],
         const SizedBox(height: 10),
         Wrap(
           spacing: 10,

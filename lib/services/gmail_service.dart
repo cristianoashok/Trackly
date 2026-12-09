@@ -22,6 +22,7 @@ class GmailMessageData {
   final String bodyText;
   final DateTime receivedAt;
   final String internalDateMs;
+  final bool isSentOnly;
 
   const GmailMessageData({
     required this.id,
@@ -32,6 +33,7 @@ class GmailMessageData {
     required this.bodyText,
     required this.receivedAt,
     required this.internalDateMs,
+    this.isSentOnly = false,
   });
 }
 
@@ -181,7 +183,14 @@ class GmailService {
 
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     final threadId = decoded['threadId'] as String? ?? '';
-    final snippet = _unescapeHtml(decoded['snippet'] as String? ?? '');
+    final labelIds = (decoded['labelIds'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().toUpperCase())
+        .toSet();
+    final isSentOnly =
+        labelIds.contains('SENT') && !labelIds.contains('INBOX');
+    final snippet = _unescapeHtml(decoded['snippet'] as String? ?? '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     final internalDateMs = decoded['internalDate'] as String? ?? '0';
     final millis = int.tryParse(internalDateMs) ?? 0;
     final receivedAt = millis > 0
@@ -198,17 +207,20 @@ class GmailService {
         final name = (header['name'] as String? ?? '').toLowerCase();
         final value = header['value'] as String? ?? '';
         if (name == 'subject' && value.trim().isNotEmpty) {
-          subject = value.trim();
+          subject = _unescapeHtml(value.trim())
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
         } else if (name == 'from') {
-          from = value.trim();
+          from = _unescapeHtml(value.trim())
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
         }
       }
     }
 
     final extractedBody = _extractBodyText(payload);
     final bodyText = extractedBody.isNotEmpty ? extractedBody : snippet;
-    final trimmedBody =
-        bodyText.length > 2600 ? bodyText.substring(0, 2600) : bodyText;
+    final trimmedBody = _trimPreservingHeadAndTail(bodyText, maxChars: 4000);
 
     return GmailMessageData(
       id: messageId,
@@ -219,6 +231,7 @@ class GmailService {
       bodyText: trimmedBody,
       receivedAt: receivedAt,
       internalDateMs: internalDateMs,
+      isSentOnly: isSentOnly,
     );
   }
 
@@ -234,22 +247,32 @@ class GmailService {
     );
   }
 
-  /// Fast, zero-cost pre-filter so obvious non-job emails and job alert digests
-  /// are fingerprinted as ignored without calling the AI API.
+  /// Fast, zero-cost pre-filter so obvious non-job emails, outgoing self-sent
+  /// messages, and job alert digests are fingerprinted as ignored without
+  /// calling the AI API.
   static bool looksPotentiallyJobRelated(
     GmailMessageData msg, {
     Set<String> trackedThreadIds = const {},
   }) {
+    if (msg.isSentOnly) {
+      return false;
+    }
+
     if (trackedThreadIds.contains(msg.threadId)) {
       return true;
     }
 
     final lowerSubject = msg.subject.toLowerCase();
     final lowerFrom = msg.from.toLowerCase();
+    final haystack =
+        '$lowerSubject $lowerFrom ${msg.snippet} ${msg.bodyText}'.toLowerCase();
 
-    const digestSignals = [
+    const headerDigestSignals = [
       'jobalerts-noreply@linkedin.com',
       'jobs-listings@linkedin.com',
+      'notifications-noreply@linkedin.com',
+      'newsletters-noreply@linkedin.com',
+      'messages-noreply@linkedin.com',
       'jobs you might like',
       'new jobs matching',
       'job alert',
@@ -257,6 +280,24 @@ class GmailService {
       'top job picks',
       'jobs matching your',
       'similar jobs to',
+      'viewed your profile',
+      'appeared in',
+      'search appearances',
+      'linkedin learning',
+      'weekly job digest',
+      'daily job alert',
+      'new openings for you',
+      'how was your application experience',
+      'candidate experience survey',
+      'application experience survey',
+      'join our talent community',
+      'join our talent network',
+      'welcome to our talent network',
+      'password reset',
+      'reset your password',
+      'verification code',
+      'one-time passcode',
+      'two-factor authentication',
       '% off',
       'promo code',
       'coupon',
@@ -265,27 +306,52 @@ class GmailService {
       'your receipt',
       'bank statement',
     ];
-    for (final signal in digestSignals) {
+    for (final signal in headerDigestSignals) {
       if (lowerFrom.contains(signal) || lowerSubject.contains(signal)) {
         return false;
       }
     }
 
-    final haystack =
-        '$lowerSubject $lowerFrom ${msg.snippet} ${msg.bodyText}'.toLowerCase();
+    const bodyDigestSignals = [
+      'unsubscribe from job alerts',
+      'manage your job alerts',
+      'create a job alert',
+      'edit your job alert',
+    ];
+    for (final signal in bodyDigestSignals) {
+      if (haystack.contains(signal)) {
+        return false;
+      }
+    }
 
     const keywords = [
       'thank you for applying',
       'thanks for applying',
+      'thank you for taking the time to apply',
+      'thank you for submitting',
+      'thanks for submitting',
       'your application',
       'application received',
+      'application has been received',
+      'application submitted',
       'application was sent',
       'application status',
+      'received your submission',
       'applied to',
       'applied for',
+      'applied via linkedin',
+      'applied on indeed',
+      'indeed apply',
+      'your application on handshake',
+      'interview request on handshake',
       'applicant',
       'candidate',
       'interview',
+      'phone screen',
+      'hiring manager',
+      'final round',
+      'superday',
+      'onsite interview',
       'assessment',
       'coding challenge',
       'technical screen',
@@ -294,9 +360,17 @@ class GmailService {
       'codility',
       'codesignal',
       'hirevue',
+      'coderpad',
+      'qualified.io',
+      'pymetrics',
+      'calendly',
+      'goodtime.io',
       'job offer',
       'offer letter',
+      'offer of employment',
+      'employment agreement',
       'pleased to offer',
+      'background check',
       'recruiter',
       'recruiting',
       'recruitment',
@@ -304,6 +378,13 @@ class GmailService {
       'hiring team',
       'next steps',
       'unfortunately',
+      'we regret to inform',
+      'unable to advance',
+      'not a match',
+      'no longer under consideration',
+      'role has been closed',
+      'position has been cancelled',
+      'filled the position',
       'moving forward',
       'move forward with',
       'not moving forward',
@@ -313,24 +394,24 @@ class GmailService {
       'other applicants',
       'not selected',
       'careful consideration',
-      'thank you for taking the time to apply',
       'thank you for your interest',
       'greenhouse',
+      'greenhouse-mail',
       'lever.co',
       'workday',
       'myworkday',
-      'ashbyhq',
+      'ashby',
       'icims',
       'smartrecruiters',
       'jobvite',
       'taleo',
       'bamboohr',
-      'linkedin',
-      'indeed',
-      'glassdoor',
-      'wellfound',
-      'ziprecruiter',
-      'handshake',
+      'oraclecloud',
+      'rippling',
+      'gem.com',
+      'phenom',
+      'avature',
+      'dayforce',
     ];
 
     for (final kw in keywords) {
@@ -339,6 +420,17 @@ class GmailService {
       }
     }
     return false;
+  }
+
+  static String _trimPreservingHeadAndTail(
+    String text, {
+    required int maxChars,
+  }) {
+    if (text.length <= maxChars) return text;
+    final headLen = (maxChars * 0.70).floor();
+    final tailLen = maxChars - headLen - 5;
+    if (tailLen <= 100) return text.substring(0, maxChars);
+    return '${text.substring(0, headLen)}\n...\n${text.substring(text.length - tailLen)}';
   }
 
   static String _extractBodyText(Map<String, dynamic> payload) {
@@ -374,7 +466,7 @@ class GmailService {
     final raw = plainParts.isNotEmpty
         ? plainParts.join('\n')
         : htmlParts.join('\n');
-    return raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return _normalizeLines(raw);
   }
 
   static String _decodeBase64Url(String input) {
@@ -387,23 +479,74 @@ class GmailService {
   }
 
   static String _stripHtml(String html) {
-    return _unescapeHtml(
-      html
-          .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true), ' ')
-          .replaceAll(RegExp(r'<script[^>]*>.*?</script>', dotAll: true), ' ')
-          .replaceAll(RegExp(r'<[^>]+>'), ' '),
-    );
+    final cleaned = html
+        .replaceAll(RegExp(r'<!--.*?-->', dotAll: true), ' ')
+        .replaceAll(
+          RegExp(r'<head[^>]*>.*?</head>', caseSensitive: false, dotAll: true),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(r'<style[^>]*>.*?</style>', caseSensitive: false, dotAll: true),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(r'<script[^>]*>.*?</script>', caseSensitive: false, dotAll: true),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(r'<br\s*/?>', caseSensitive: false),
+          '\n',
+        )
+        .replaceAll(
+          RegExp(r'</(p|div|li|tr|h[1-6]|section|article|blockquote)>',
+              caseSensitive: false),
+          '\n',
+        )
+        .replaceAll(RegExp(r'<[^>]+>'), ' ');
+    return _unescapeHtml(cleaned);
+  }
+
+  static String _normalizeLines(String text) {
+    final lines = text
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n')
+        .map((line) => line.replaceAll(RegExp(r'[ \t\u00A0]+'), ' ').trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    return lines.join('\n');
   }
 
   static String _unescapeHtml(String text) {
-    return text
+    var out = text
         .replaceAll('&nbsp;', ' ')
+        .replaceAll('&#160;', ' ')
         .replaceAll('&amp;', '&')
+        .replaceAll('&#38;', '&')
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"')
+        .replaceAll('&ldquo;', '"')
+        .replaceAll('&rdquo;', '"')
+        .replaceAll('&apos;', "'")
         .replaceAll('&#39;', "'")
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+        .replaceAll('&#x27;', "'")
+        .replaceAll('&rsquo;', "'")
+        .replaceAll('&lsquo;', "'")
+        .replaceAll('&ndash;', '-')
+        .replaceAll('&mdash;', '—')
+        .replaceAll('&bull;', '•');
+
+    out = out.replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+      final code = int.tryParse(m.group(1)!);
+      if (code == null || code <= 0 || code > 0x10FFFF) return m.group(0)!;
+      return String.fromCharCode(code);
+    });
+    out = out.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
+      final code = int.tryParse(m.group(1)!, radix: 16);
+      if (code == null || code <= 0 || code > 0x10FFFF) return m.group(0)!;
+      return String.fromCharCode(code);
+    });
+    return out;
   }
 }

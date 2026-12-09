@@ -280,8 +280,22 @@ class JobApplication {
       'linkedin.com',
       'indeed.com',
       'workablemail.com',
+      'workable.com',
       'jobvite.com',
       'successfactors.com',
+      'wellfound.com',
+      'ziprecruiter.com',
+      'handshake.com',
+      'joinhandshake.com',
+      'gem.com',
+      'rippling.com',
+      'oraclecloud.com',
+      'recruitee.com',
+      'jazzhr.com',
+      'jobscore.com',
+      'phenom.com',
+      'avature.net',
+      'dayforcehcm.com',
     };
 
     if (emailFrom != null && emailFrom.isNotEmpty) {
@@ -319,6 +333,36 @@ class JobApplication {
     if (cleaned.length < 2) return null;
     return '$cleaned.com';
   }
+
+  /// Normalizes placeholder role labels ("the position", "unknown", empty)
+  /// into `'General Role'` so real job titles are never polluted.
+  static String sanitizeRole(String raw) {
+    final trimmed = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (trimmed.isEmpty) return 'General Role';
+    final lower = trimmed.toLowerCase();
+    const placeholders = {
+      'general role',
+      'unknown',
+      'unknown role',
+      'position',
+      'the position',
+      'this position',
+      'role',
+      'the role',
+      'this role',
+      'job',
+      'the job',
+      'n/a',
+      'na',
+      'none',
+      'not specified',
+    };
+    if (placeholders.contains(lower)) return 'General Role';
+    return trimmed;
+  }
+
+  static bool isPlaceholderRole(String role) =>
+      sanitizeRole(role) == 'General Role';
 
   Map<String, dynamic> toJson() => {
         'id': id,
