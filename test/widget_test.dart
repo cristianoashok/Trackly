@@ -198,7 +198,7 @@ void main() {
     expect(find.textContaining('Drive test error'), findsNothing);
   });
 
-  testWidgets('SettingsScreen Import Google JSON dialog saves and hides credentials',
+  testWidgets('SettingsScreen shows 1-click Google Sign-In or write-only JSON fallback',
       (WidgetTester tester) async {
     final controller = TracklyController(settings: _InMemorySettingsService())
       ..isInitialized = true;
@@ -208,21 +208,26 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Load OAuth Config JSON'));
-    await tester.pumpAndSettle();
+    if (AppOAuthConfig.hasBundledCredentials) {
+      expect(find.text('Sign in with Google'), findsOneWidget);
+      expect(find.text('Load OAuth Config JSON'), findsNothing);
+    } else {
+      await tester.tap(find.text('Load OAuth Config JSON'));
+      await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byType(TextField).last,
-      '{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-testsecret123"}}',
-    );
-    await tester.tap(find.text('Import & Hide'));
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).last,
+        '{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-testsecret123"}}',
+      );
+      await tester.tap(find.text('Import & Hide'));
+      await tester.pumpAndSettle();
 
-    expect(controller.googleClientId, '123.apps.googleusercontent.com');
-    expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
-    expect(find.text('Sign in with Google'), findsOneWidget);
-    expect(find.textContaining('123.apps.googleusercontent.com'), findsNothing);
-    expect(find.textContaining('GOCSPX-testsecret123'), findsNothing);
+      expect(controller.googleClientId, '123.apps.googleusercontent.com');
+      expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
+      expect(find.text('Sign in with Google'), findsOneWidget);
+      expect(find.textContaining('123.apps.googleusercontent.com'), findsNothing);
+      expect(find.textContaining('GOCSPX-testsecret123'), findsNothing);
+    }
     expect(tester.takeException(), isNull);
   });
 
