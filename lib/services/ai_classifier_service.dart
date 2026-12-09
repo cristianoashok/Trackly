@@ -126,8 +126,8 @@ class AiClassifierService {
 
     final itemsBuffer = StringBuffer();
     for (final email in emails) {
-      final snippet = email.bodyText.length > 900
-          ? email.bodyText.substring(0, 900)
+      final snippet = email.bodyText.length > 1600
+          ? email.bodyText.substring(0, 1600)
           : email.bodyText;
       itemsBuffer.writeln('---');
       itemsBuffer.writeln('id: ${email.id}');
@@ -155,8 +155,14 @@ Analyze each email below and return ONLY a valid JSON array with one object per 
 Rules:
 - Set "isJobEmail" to true ONLY if the email confirms a job application you submitted OR is an update/reply from a company/recruiter about a job you applied to.
 - Set "isJobEmail" to false for job alert digests, newsletters, promotional emails, or recruiter cold outreach for jobs you did not apply to.
-- "status": "applied" | "test" | "interview" | "offer" | "rejected".
-- "company": clean company name (e.g. "Stripe").
+- "status" definitions:
+  - "applied": confirmation that your application was received/submitted.
+  - "test": invitation or link to an online test, coding challenge, assessment, or take-home assignment.
+  - "interview": invitation to a recruiter screen, phone call, technical/behavioral interview, or scheduling next steps.
+  - "offer": formal or verbal job offer.
+  - "rejected": application declined, not selected, "move forward with other candidates", "not moving forward", or "position filled".
+- IMPORTANT: Many rejection emails start politely with "Thank you for applying" or "Thank you for taking the time to apply". If the email also says "unfortunately", "move forward with other candidates", "not moving forward", "not selected", or "decided not to proceed", ALWAYS classify status as "rejected", NEVER "applied".
+- "company": clean company name (e.g. "BlackRock", "Stripe").
 - "role": job title if mentioned, otherwise "General Role".
 - "summary": max 12 words describing what happened.
 
@@ -400,8 +406,12 @@ Body: ${email.bodyText}
       summary = 'Job offer update received';
     } else if (text.contains('unfortunately') ||
         text.contains('not be moving forward') ||
+        text.contains('not moving forward') ||
+        text.contains('decided not to move forward') ||
         text.contains('move forward with other') ||
+        text.contains('pursuing other candidates') ||
         text.contains('other candidates') ||
+        text.contains('other applicants') ||
         text.contains('decided not to proceed') ||
         text.contains('position has been filled') ||
         text.contains('not selected')) {

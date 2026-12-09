@@ -75,10 +75,12 @@ class ScanInterruptedException implements Exception {
 class JobScannerService {
   final GmailService _gmailService;
   final AiClassifierService _aiClassifier;
+  final Duration batchPause;
 
   JobScannerService({
     GmailService? gmailService,
     AiClassifierService? aiClassifier,
+    this.batchPause = const Duration(milliseconds: 200),
   })  : _gmailService = gmailService ?? GmailService(),
         _aiClassifier = aiClassifier ?? AiClassifierService();
 
@@ -160,7 +162,7 @@ class JobScannerService {
       ));
     }
 
-    const fetchBatchSize = 6;
+    const fetchBatchSize = 3;
     try {
       for (var start = 0; start < unprintedIds.length; start += fetchBatchSize) {
         final end = (start + fetchBatchSize > unprintedIds.length)
@@ -334,6 +336,10 @@ class JobScannerService {
                   Map<String, EmailFingerprint>.from(workingFingerprints),
             ),
           );
+        }
+
+        if (batchPause > Duration.zero && end < unprintedIds.length) {
+          await Future<void>.delayed(batchPause);
         }
       }
     } catch (e) {

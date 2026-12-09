@@ -3,6 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 
+/// Thrown when Gmail returns HTTP 429 or 403 rateLimitExceeded after retries.
+class GmailRateLimitException implements Exception {
+  final String message;
+  const GmailRateLimitException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// Decoded email data fetched from Gmail API (read-only).
 class GmailMessageData {
   final String id;
@@ -30,8 +39,22 @@ class GmailMessageData {
 /// pre-filtering before AI classification.
 class GmailService {
   final http.Client _client;
+  final Duration initialRetryDelay;
 
-  GmailService({http.Client? client}) : _client = client ?? http.Client();
+  GmailService({
+    http.Client? client,
+    this.initialRetryDelay = const Duration(seconds: 2),
+  }) : _client = client ?? http.Client();
+
+  static bool isRateLimitResponse(http.Response response) {
+    if (response.statusCode == 429) return true;
+    if (response.statusCode != 403) return false;
+    final lower = response.body.toLowerCase();
+    return lower.contains('ratelimitexceeded') ||
+        lower.contains('userratelimitexceeded') ||
+        lower.contains('quotaexceeded') ||
+        lower.contains('rate_limit_exceeded');
+  }
 
   Map<String, String> _headers(String accessToken) => {
         'Authorization': 'Bearer $accessToken',
@@ -110,24 +133,47 @@ class GmailService {
       {'format': 'full'},
     );
     late http.Response response;
-    for (var attempt = 1; attempt <= 3; attempt++) {
+    const maxAttempts = 4;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         response = await _client
             .get(uri, headers: _headers(accessToken))
             .timeout(const Duration(seconds: 20));
-        break;
       } on SocketException {
-        if (attempt == 3) rethrow;
-        await Future<void>.delayed(Duration(seconds: attempt));
+        if (attempt == maxAttempts) rethrow;
+        await Future<void>.delayed(initialRetryDelay * attempt);
+        continue;
       } on http.ClientException {
-        if (attempt == 3) rethrow;
-        await Future<void>.delayed(Duration(seconds: attempt));
+        if (attempt == maxAttempts) rethrow;
+        await Future<void>.delayed(initialRetryDelay * attempt);
+        continue;
       } on TimeoutException {
-        if (attempt == 3) rethrow;
-        await Future<void>.delayed(Duration(seconds: attempt));
+        if (attempt == maxAttempts) rethrow;
+        await Future<void>.delayed(initialRetryDelay * attempt);
+        continue;
       }
+
+      if (response.statusCode == 200) break;
+      if (isRateLimitResponse(response) && attempt < maxAttempts) {
+        final retryAfterRaw = response.headers['retry-after'];
+        final retryAfterSec =
+            int.tryParse(retryAfterRaw ?? '')?.clamp(1, 20) ?? 0;
+        final waitDuration = retryAfterSec > 0
+            ? Duration(seconds: retryAfterSec)
+            : initialRetryDelay * (attempt * 2);
+        if (waitDuration > Duration.zero) {
+          await Future<void>.delayed(waitDuration);
+        }
+        continue;
+      }
+      break;
     }
     if (response.statusCode != 200) {
+      if (isRateLimitResponse(response)) {
+        throw GmailRateLimitException(
+          'Gmail rate limit exceeded reading email $messageId (${response.statusCode}): ${response.body}',
+        );
+      }
       throw Exception(
         'Failed to read email $messageId (${response.statusCode}): ${response.body}',
       );
@@ -259,7 +305,15 @@ class GmailService {
       'next steps',
       'unfortunately',
       'moving forward',
+      'move forward with',
+      'not moving forward',
+      'decided not to move forward',
       'other candidates',
+      'pursuing other candidates',
+      'other applicants',
+      'not selected',
+      'careful consideration',
+      'thank you for taking the time to apply',
       'thank you for your interest',
       'greenhouse',
       'lever.co',

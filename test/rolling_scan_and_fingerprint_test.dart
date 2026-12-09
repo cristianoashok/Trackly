@@ -342,5 +342,165 @@ void main() {
       expect(results['e1']?.company, 'ROCKWOOL Group');
       expect(results['e2']?.isJobEmail, isFalse);
     });
+
+    test('polite rejection starting with thank you for applying upgrades Applied job to Rejected', () async {
+      final appliedTime = DateTime(2026, 11, 5, 6, 49);
+      final rejectedTime = DateTime(2026, 11, 20, 14, 0);
+
+      final blackrockReject = GmailMessageData(
+        id: 'br_reject',
+        threadId: 'thr_different',
+        subject: 'Your application to BlackRock',
+        from: 'BlackRock Talent <careers@blackrock.com>',
+        snippet: 'Thank you for taking the time to apply',
+        bodyText:
+            'Hi Ashok, Thank you for taking the time to apply to the position at BlackRock. '
+            'After careful consideration, we have decided to move forward with other candidates at this time.',
+        receivedAt: rejectedTime,
+        internalDateMs: rejectedTime.millisecondsSinceEpoch.toString(),
+      );
+
+      expect(GmailService.looksPotentiallyJobRelated(blackrockReject), isTrue);
+      final ruleResult = AiClassifierService.classifyWithRules(blackrockReject);
+      expect(ruleResult.isJobEmail, isTrue);
+      expect(ruleResult.status, JobStatus.rejected);
+      expect(ruleResult.company, contains('BlackRock'));
+
+      final mockClient = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('/gmail/v1/users/me/messages?')) {
+          return http.Response(
+            jsonEncode({
+              'messages': [
+                {'id': 'br_reject', 'threadId': 'thr_different'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (url.endsWith('/gmail/v1/users/me/messages/br_reject?format=full')) {
+          return http.Response(
+            jsonEncode({
+              'id': 'br_reject',
+              'threadId': 'thr_different',
+              'internalDate': rejectedTime.millisecondsSinceEpoch.toString(),
+              'snippet': blackrockReject.snippet,
+              'payload': {
+                'headers': [
+                  {'name': 'Subject', 'value': blackrockReject.subject},
+                  {'name': 'From', 'value': blackrockReject.from},
+                ],
+                'mimeType': 'text/plain',
+                'body': {'data': _b64(blackrockReject.bodyText)},
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final scanner = JobScannerService(
+        gmailService: GmailService(
+          client: mockClient,
+          initialRetryDelay: Duration.zero,
+        ),
+        aiClassifier: AiClassifierService(client: mockClient),
+        batchPause: Duration.zero,
+      );
+
+      final existingData = TracklyCloudData(
+        scanStartDate: DateTime(2026, 11, 1),
+        updatedAt: appliedTime,
+        jobs: [
+          JobApplication(
+            id: 'job_br_1',
+            company: 'BlackRock',
+            role: 'Associate, Product Manager',
+            status: JobStatus.applied,
+            appliedDate: appliedTime,
+            lastUpdated: appliedTime,
+            latestNote: 'Application received',
+            sourceThreadId: 'thr_applied',
+          ),
+        ],
+      );
+
+      final res = await scanner.runScan(
+        accessToken: 'tok',
+        currentData: existingData,
+        aiProvider: AiProviderType.rulesOnly,
+        apiKey: '',
+        nowOverride: DateTime(2026, 12, 8),
+      );
+
+      expect(res.jobsUpdated, 1);
+      expect(res.updatedData.jobs.single.status, JobStatus.rejected);
+      expect(res.updatedData.jobs.single.role, 'Associate, Product Manager');
+    });
+
+    test('GmailService retries transient 403 rateLimitExceeded and recovers cleanly', () async {
+      var attempts = 0;
+      final mockClient = MockClient((request) async {
+        attempts++;
+        if (attempts <= 2) {
+          return http.Response(
+            jsonEncode({
+              'error': {
+                'code': 403,
+                'message': 'Quota exceeded for quota metric Total Query Cost',
+                'errors': [
+                  {'reason': 'rateLimitExceeded'}
+                ],
+              },
+            }),
+            403,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'id': 'm_rate',
+            'threadId': 'thr_r',
+            'internalDate': DateTime(2026, 12, 8).millisecondsSinceEpoch.toString(),
+            'snippet': 'Application update',
+            'payload': {
+              'headers': [
+                {'name': 'Subject', 'value': 'BlackRock update'},
+                {'name': 'From', 'value': 'BlackRock <jobs@blackrock.com>'},
+              ],
+              'mimeType': 'text/plain',
+              'body': {'data': _b64('Hello')},
+            },
+          }),
+          200,
+        );
+      });
+
+      final gmail = GmailService(
+        client: mockClient,
+        initialRetryDelay: Duration.zero,
+      );
+      final msg = await gmail.fetchMessage(
+        accessToken: 'tok',
+        messageId: 'm_rate',
+      );
+
+      expect(attempts, 3);
+      expect(msg.subject, 'BlackRock update');
+
+      // Also verify exhaustion throws GmailRateLimitException specifically.
+      final alwaysLimitedClient = MockClient((_) async => http.Response(
+            '{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}',
+            403,
+          ));
+      final failingGmail = GmailService(
+        client: alwaysLimitedClient,
+        initialRetryDelay: Duration.zero,
+      );
+      await expectLater(
+        failingGmail.fetchMessage(accessToken: 'tok', messageId: 'm_fail'),
+        throwsA(isA<GmailRateLimitException>()),
+      );
+    });
   });
 }

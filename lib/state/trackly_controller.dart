@@ -11,6 +11,7 @@ import '../services/ai_classifier_service.dart';
 import '../services/app_logger.dart';
 import '../services/auth_service.dart';
 import '../services/drive_sync_service.dart';
+import '../services/gmail_service.dart';
 import '../services/job_scanner_service.dart';
 import '../services/settings_service.dart';
 
@@ -368,13 +369,19 @@ class TracklyController extends ChangeNotifier {
     } on ScanInterruptedException catch (e) {
       AppLogger.instance.error(LogCategory.gmail, 'scanEmails interrupted: ${e.cause}');
       await syncWithDrive(silent: true);
+      final isRateLimit = e.cause is GmailRateLimitException ||
+          e.cause.toString().toLowerCase().contains('ratelimit') ||
+          e.cause.toString().toLowerCase().contains('quota exceeded');
       if (e.newlyFingerprinted > 0 || e.jobsAdded > 0 || e.jobsUpdated > 0) {
-        statusMessage =
-            'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
-            'Network paused with ~${e.remainingEmails} left — tap Scan again to finish.';
+        statusMessage = isRateLimit
+            ? 'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+              'Gmail API limit paused with ~${e.remainingEmails} left — wait ~30s and tap Scan again.'
+            : 'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
+              'Network paused with ~${e.remainingEmails} left — tap Scan again to finish.';
       } else {
-        errorMessage =
-            'Network connection dropped during scan. Please check Wi-Fi/data and tap Scan again.';
+        errorMessage = isRateLimit
+            ? 'Gmail API temporary rate limit reached. Wait ~30 seconds and tap Scan again.'
+            : 'Network connection dropped during scan. Please check Wi-Fi/data and tap Scan again.';
       }
       return ScanTriggerResult.failed;
     } catch (e) {
