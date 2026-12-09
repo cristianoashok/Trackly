@@ -9,6 +9,7 @@
 - [ ] **Full accuracy review** — Check all 34+ scanned job applications to fine-tune any missed replies, statuses, or company-name edge cases.
 - [ ] **Auto-scan & UI polish** — Optional auto-scan on app open, smoother feedback, and narrow/desktop layout refinements.
 - [ ] **Wire additional AI providers** — Connect **ChatGPT (OpenAI)**, **Claude (Anthropic)**, and **Copilot (GitHub Models / Azure OpenAI)** alongside Google Gemini.
+- [ ] **Error analogy — anticipate potential app errors** — Audit what errors we could anticipate across the app (network drops, token expiry, Drive merge conflicts, Gmail/AI quota limits, malformed emails, background interrupts) and harden recovery & messages.
 - [ ] **Enable Web version** — Wire Google Sign-In for Flutter Web (Chrome/Edge) so Trackly runs seamlessly in a browser too.
 - [ ] **Test release builds with hidden OAuth** — Verify Windows release build and Android release APK with `--dart-define-from-file=secrets/dart_defines.json`.
 
