@@ -93,6 +93,7 @@ class JobTimelineEvent {
   final JobStatus status;
   final DateTime date;
   final String note;
+  final String? evidenceQuote;
   final String? emailSubject;
   final String? emailId;
 
@@ -100,6 +101,7 @@ class JobTimelineEvent {
     required this.status,
     required this.date,
     required this.note,
+    this.evidenceQuote,
     this.emailSubject,
     this.emailId,
   });
@@ -108,6 +110,8 @@ class JobTimelineEvent {
         'status': status.name,
         'date': date.toUtc().toIso8601String(),
         'note': note,
+        if (evidenceQuote != null && evidenceQuote!.isNotEmpty)
+          'evidenceQuote': evidenceQuote,
         if (emailSubject != null) 'emailSubject': emailSubject,
         if (emailId != null) 'emailId': emailId,
       };
@@ -118,6 +122,7 @@ class JobTimelineEvent {
       date: DateTime.tryParse(json['date'] as String? ?? '')?.toLocal() ??
           DateTime.now(),
       note: (json['note'] as String? ?? '').trim(),
+      evidenceQuote: (json['evidenceQuote'] as String?)?.trim(),
       emailSubject: json['emailSubject'] as String?,
       emailId: json['emailId'] as String?,
     );
@@ -135,6 +140,7 @@ class JobApplication {
   final String latestNote;
   final String personalNotes;
   final bool isPriority;
+  final DateTime? deletedAt;
   final String? sourceThreadId;
   final String? lastEmailSubject;
   final List<JobTimelineEvent> timeline;
@@ -149,6 +155,7 @@ class JobApplication {
     required this.latestNote,
     this.personalNotes = '',
     this.isPriority = false,
+    this.deletedAt,
     this.sourceThreadId,
     this.lastEmailSubject,
     this.timeline = const [],
@@ -164,6 +171,8 @@ class JobApplication {
     String? latestNote,
     String? personalNotes,
     bool? isPriority,
+    DateTime? deletedAt,
+    bool clearDeletedAt = false,
     String? sourceThreadId,
     String? lastEmailSubject,
     List<JobTimelineEvent>? timeline,
@@ -178,6 +187,7 @@ class JobApplication {
       latestNote: latestNote ?? this.latestNote,
       personalNotes: personalNotes ?? this.personalNotes,
       isPriority: isPriority ?? this.isPriority,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
       sourceThreadId: sourceThreadId ?? this.sourceThreadId,
       lastEmailSubject: lastEmailSubject ?? this.lastEmailSubject,
       timeline: timeline ?? this.timeline,
@@ -223,6 +233,7 @@ class JobApplication {
         'latestNote': latestNote,
         'personalNotes': personalNotes,
         if (isPriority) 'isPriority': true,
+        if (deletedAt != null) 'deletedAt': deletedAt!.toUtc().toIso8601String(),
         if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
         if (lastEmailSubject != null) 'lastEmailSubject': lastEmailSubject,
         'timeline': timeline.map((e) => e.toJson()).toList(),
@@ -244,6 +255,8 @@ class JobApplication {
       latestNote: json['latestNote'] as String? ?? '',
       personalNotes: json['personalNotes'] as String? ?? '',
       isPriority: json['isPriority'] == true,
+      deletedAt:
+          DateTime.tryParse(json['deletedAt'] as String? ?? '')?.toLocal(),
       sourceThreadId: json['sourceThreadId'] as String?,
       lastEmailSubject: json['lastEmailSubject'] as String?,
       timeline: rawTimeline

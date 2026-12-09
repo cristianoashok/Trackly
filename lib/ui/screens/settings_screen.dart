@@ -9,6 +9,7 @@ import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
 import 'logs_screen.dart';
+import 'trash_bin_screen.dart';
 
 /// Settings screen for 1-click Google Sign-In, user-chosen AI models with
 /// write-only API key entry, rolling scan memory, and deep diagnostic logs.
@@ -139,6 +140,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildAutoScanCard(ctrl),
                   const SizedBox(height: 16),
                   _buildFingerprintMemoryCard(ctrl, dateFmt),
+                  const SizedBox(height: 16),
+                  _buildTrashBinCard(ctrl),
                   const SizedBox(height: 16),
                   _buildDeepLogsCard(ctrl),
                   const SizedBox(height: 16),
@@ -764,6 +767,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   label: const Text('Reset Fingerprints'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrashBinCard(TracklyController ctrl) {
+    final trashCount = ctrl.data.trashedJobs.length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.delete_outline_rounded, size: 26),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Delete Bin (30-Day Recovery)',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              trashCount == 0
+                  ? 'No deleted jobs right now. Deleted items stay here for 30 days before auto-deleting.'
+                  : '$trashCount deleted ${trashCount == 1 ? 'job' : 'jobs'} waiting in the bin. Recover or delete forever anytime.',
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => TrashBinScreen(controller: ctrl),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.auto_delete_outlined),
+              label: Text('Open Delete Bin ($trashCount)'),
             ),
           ],
         ),

@@ -18,6 +18,7 @@ import 'package:trackly/state/trackly_controller.dart';
 import 'package:trackly/ui/screens/home_screen.dart';
 import 'package:trackly/ui/screens/logs_screen.dart';
 import 'package:trackly/ui/screens/settings_screen.dart';
+import 'package:trackly/ui/screens/trash_bin_screen.dart';
 import 'package:trackly/ui/widgets/job_detail_sheet.dart';
 
 class _InMemorySettingsService extends SettingsService {
@@ -108,6 +109,7 @@ void main() {
     expect(find.text('Welcome to Trackly'), findsOneWidget);
     expect(find.text('Scan Emails'), findsOneWidget);
     expect(find.text('Add Job'), findsNothing);
+    expect(find.text('Preview Sample Data'), findsNothing);
     expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
   });
 
@@ -501,7 +503,7 @@ void main() {
     expect(synced.jobs.map((j) => j.id), ['job_main']);
   });
 
-  testWidgets('HomeScreen Stop button, Priority popup, rejected Priority filter, and Auto-Scan settings',
+  testWidgets('HomeScreen Stop button, tap to Timeline with email evidence line, long-press popup, and Auto-Scan settings',
       (WidgetTester tester) async {
     final now = DateTime(2026, 12, 8);
     final controller = TracklyController(settings: _InMemorySettingsService())
@@ -518,6 +520,16 @@ void main() {
             appliedDate: DateTime(2026, 11, 5),
             lastUpdated: now,
             latestNote: 'Moving forward with other candidates',
+            timeline: [
+              JobTimelineEvent(
+                status: JobStatus.rejected,
+                date: now,
+                note: 'Application not moving forward',
+                evidenceQuote:
+                    'We have decided to move forward with other candidates at this time.',
+                emailSubject: 'Your application to BlackRock',
+              ),
+            ],
           ),
         ],
       );
@@ -545,24 +557,37 @@ void main() {
     controller.notifyListeners();
     await tester.pump();
 
-    // 2. Tapping a job opens quick popup with Priority + Delete + Edit + Timeline.
+    // 2. Tapping a job card opens Timeline, Status & Notes directly and shows email line.
     await tester.tap(find.text('BlackRock'));
     await tester.pumpAndSettle();
+    expect(find.text('Timeline'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Email line: "We have decided to move forward with other candidates at this time."',
+      ),
+      findsOneWidget,
+    );
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // 3. Long-pressing a job card opens Quick Action popup with Priority + Move to Delete Bin.
+    await tester.longPress(find.text('BlackRock'));
+    await tester.pumpAndSettle();
     expect(find.text('Mark as Priority'), findsOneWidget);
-    expect(find.text('Delete Job'), findsOneWidget);
+    expect(find.text('Move to Delete Bin'), findsOneWidget);
     expect(find.text('Edit Company & Role'), findsOneWidget);
 
     await tester.tap(find.text('Mark as Priority'));
     await tester.pumpAndSettle();
     expect(controller.data.jobs.single.isPriority, isTrue);
 
-    // 3. Even when Rejected, a Priority job appears in the Priority filter tab.
+    // 4. Even when Rejected, a Priority job appears in the Priority filter tab.
     await tester.tap(find.text('Priority (1)'));
     await tester.pumpAndSettle();
     expect(find.text('BlackRock'), findsOneWidget);
     expect(find.text('Rejected'), findsOneWidget);
 
-    // 4. SettingsScreen Auto-Scan Schedule toggle + interval chips.
+    // 5. SettingsScreen Auto-Scan Schedule toggle + interval chips.
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsScreen(controller: controller),
@@ -595,5 +620,81 @@ void main() {
     await tester.tap(find.text('15 min'));
     await tester.pumpAndSettle();
     expect(controller.autoScanIntervalMinutes, 15);
+  });
+
+  testWidgets('Delete Bin supports 30-day auto-expiry, Recover, Delete Forever, and Delete All',
+      (WidgetTester tester) async {
+    final now = DateTime(2026, 12, 8);
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'j1',
+            company: 'Stripe',
+            role: 'Analyst',
+            status: JobStatus.applied,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Applied',
+          ),
+          JobApplication(
+            id: 'j2',
+            company: 'Notion',
+            role: 'PM',
+            status: JobStatus.applied,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Applied',
+          ),
+        ],
+        trashedJobs: [
+          JobApplication(
+            id: 'expired_job',
+            company: 'OldCo',
+            role: 'Intern',
+            status: JobStatus.rejected,
+            appliedDate: now.subtract(const Duration(days: 40)),
+            lastUpdated: now.subtract(const Duration(days: 35)),
+            deletedAt: now.subtract(const Duration(days: 31)),
+            latestNote: 'Expired',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    // Move Stripe & Notion into Delete Bin, then purge >30d expired OldCo.
+    await controller.deleteJob('j1');
+    await controller.deleteJob('j2');
+    expect(controller.data.jobs, isEmpty);
+    expect(controller.data.trashedJobs.map((j) => j.id), containsAll(['j1', 'j2']));
+    expect(controller.data.deletedJobIds, contains('expired_job'));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrashBinScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delete Bin (2)'), findsOneWidget);
+    expect(find.text('Stripe'), findsOneWidget);
+    expect(find.text('Notion'), findsOneWidget);
+
+    // Recover Notion (top item since deleted last).
+    await tester.tap(find.text('Recover').first);
+    await tester.pumpAndSettle();
+    expect(controller.data.jobs.map((j) => j.company), ['Notion']);
+    expect(controller.data.trashedJobs.map((j) => j.company), ['Stripe']);
+
+    // Delete All clears remaining bin items and tombstones them.
+    await tester.tap(find.text('Delete All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete All'));
+    await tester.pumpAndSettle();
+
+    expect(controller.data.trashedJobs, isEmpty);
+    expect(controller.data.deletedJobIds, contains('j1'));
   });
 }

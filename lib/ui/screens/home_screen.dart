@@ -7,6 +7,7 @@ import '../widgets/first_scan_dialog.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/status_pill.dart';
 import 'settings_screen.dart';
+import 'trash_bin_screen.dart';
 
 enum JobSortOption {
   latestUpdate('Latest Update', 'Latest'),
@@ -75,6 +76,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openTrashBin() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TrashBinScreen(controller: widget.controller),
       ),
     );
   }
@@ -206,7 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onPressed: () => Navigator.of(ctx).pop('delete'),
                 icon: const Icon(Icons.delete_outline, color: Colors.red),
                 label: const Text(
-                  'Delete Job',
+                  'Move to Delete Bin',
                   style: TextStyle(color: Colors.red),
                 ),
               ),
@@ -257,9 +266,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Delete Job?'),
+            title: const Text('Move to Delete Bin?'),
             content: Text(
-              'Remove ${liveJob.company} (${liveJob.role}) from Trackly?',
+              'Move ${liveJob.company} (${liveJob.role}) to Delete Bin? '
+              'You can recover it within 30 days before it auto-deletes.',
             ),
             actions: [
               TextButton(
@@ -268,7 +278,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Delete'),
+                child: const Text('Move to Bin'),
               ),
             ],
           ),
@@ -552,6 +562,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 label: 'Syncing Drive...',
                 color: Theme.of(context).colorScheme.primary,
               ),
+            if (ctrl.data.trashedJobs.isNotEmpty)
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: _openTrashBin,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: _summaryStat(
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Bin (${ctrl.data.trashedJobs.length})',
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -815,7 +840,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _showJobActionPopup(job),
+        onTap: () => _openJobDetails(job),
+        onLongPress: () => _showJobActionPopup(job),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Column(
@@ -962,7 +988,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 12),
             Text(
               _priorityOnly
-                  ? 'No priority jobs yet. Tap any job card to mark it Priority.'
+                  ? 'No priority jobs yet. Long-press any job card to mark it Priority.'
                   : 'No jobs match your current filter or search.',
               textAlign: TextAlign.center,
             ),
@@ -1042,11 +1068,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.search_rounded),
                     label: const Text('Scan My Emails'),
                   ),
-                TextButton.icon(
-                  onPressed: ctrl.loadSampleJobs,
-                  icon: const Icon(Icons.auto_awesome_outlined),
-                  label: const Text('Preview Sample Data'),
-                ),
               ],
             ),
           ],

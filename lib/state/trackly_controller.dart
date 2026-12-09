@@ -78,7 +78,11 @@ class TracklyController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
-    data = await _settings.loadCloudData();
+    final loaded = await _settings.loadCloudData();
+    data = loaded.purgeExpiredTrash();
+    if (data.trashedJobs.length != loaded.trashedJobs.length) {
+      await _settings.saveCloudData(data);
+    }
     selectedProvider = await _settings.loadSelectedAiProvider();
     for (final provider in AiProviderType.values) {
       apiKeys[provider] = await _settings.loadApiKey(provider);
@@ -725,111 +729,92 @@ class TracklyController extends ChangeNotifier {
   }
 
   Future<void> deleteJob(String jobId) async {
+    final idx = data.jobs.indexWhere((j) => j.id == jobId);
+    if (idx < 0) return;
     final now = DateTime.now();
+    final target = data.jobs[idx];
     final updatedJobs = data.jobs.where((j) => j.id != jobId).toList();
-    data = data.copyWith(
-      jobs: updatedJobs,
-      deletedJobIds: {...data.deletedJobIds, jobId},
-      updatedAt: now,
-    );
+    final updatedTrash = [
+      target.copyWith(deletedAt: now),
+      ...data.trashedJobs.where((j) => j.id != jobId),
+    ];
+    data = data
+        .copyWith(
+          jobs: updatedJobs,
+          trashedJobs: updatedTrash,
+          updatedAt: now,
+        )
+        .purgeExpiredTrash(nowOverride: now);
     await _settings.saveCloudData(data);
-    statusMessage = 'Removed job from tracker.';
+    statusMessage =
+        'Moved ${target.company} to Delete Bin (auto-deletes in 30 days).';
     notifyListeners();
     await syncWithDrive(silent: true);
   }
 
-  /// Populates sample jobs so the user can test the UI before connecting Google.
-  Future<void> loadSampleJobs() async {
+  Future<void> restoreFromTrash(String jobId) async {
+    final idx = data.trashedJobs.indexWhere((j) => j.id == jobId);
+    if (idx < 0) return;
     final now = DateTime.now();
-    final samples = [
-      JobApplication(
-        id: 'sample_1',
-        company: 'Stripe',
-        role: 'Operations Specialist',
-        status: JobStatus.interview,
-        appliedDate: now.subtract(const Duration(days: 6)),
-        lastUpdated: now.subtract(const Duration(hours: 5)),
-        latestNote: 'Invited to 30-min recruiter call',
-        lastEmailSubject: 'Next steps for your Stripe application',
-        timeline: [
-          JobTimelineEvent(
-            status: JobStatus.applied,
-            date: now.subtract(const Duration(days: 6)),
-            note: 'Application confirmation received',
-          ),
-          JobTimelineEvent(
-            status: JobStatus.interview,
-            date: now.subtract(const Duration(hours: 5)),
-            note: 'Invited to 30-min recruiter call',
-          ),
-        ],
-      ),
-      JobApplication(
-        id: 'sample_2',
-        company: 'Shopify',
-        role: 'Support Analyst',
-        status: JobStatus.test,
-        appliedDate: now.subtract(const Duration(days: 4)),
-        lastUpdated: now.subtract(const Duration(days: 1)),
-        latestNote: 'Online assessment link received',
-        lastEmailSubject: 'Shopify Assessment Invitation',
-        timeline: [
-          JobTimelineEvent(
-            status: JobStatus.applied,
-            date: now.subtract(const Duration(days: 4)),
-            note: 'Thanks for applying to Shopify',
-          ),
-          JobTimelineEvent(
-            status: JobStatus.test,
-            date: now.subtract(const Duration(days: 1)),
-            note: 'Online assessment link received',
-          ),
-        ],
-      ),
-      JobApplication(
-        id: 'sample_3',
-        company: 'Atlassian',
-        role: 'Junior Product Coordinator',
-        status: JobStatus.applied,
-        appliedDate: now.subtract(const Duration(days: 2)),
-        lastUpdated: now.subtract(const Duration(days: 2)),
-        latestNote: 'Application received via Greenhouse',
-        lastEmailSubject: 'Thank you for applying to Atlassian',
-        timeline: [
-          JobTimelineEvent(
-            status: JobStatus.applied,
-            date: now.subtract(const Duration(days: 2)),
-            note: 'Application received via Greenhouse',
-          ),
-        ],
-      ),
-      JobApplication(
-        id: 'sample_4',
-        company: 'Notion',
-        role: 'Customer Experience Associate',
-        status: JobStatus.rejected,
-        appliedDate: now.subtract(const Duration(days: 10)),
-        lastUpdated: now.subtract(const Duration(days: 3)),
-        latestNote: 'Moving forward with other candidates',
-        lastEmailSubject: 'Update on your application with Notion',
-        timeline: [
-          JobTimelineEvent(
-            status: JobStatus.applied,
-            date: now.subtract(const Duration(days: 10)),
-            note: 'Application submitted',
-          ),
-          JobTimelineEvent(
-            status: JobStatus.rejected,
-            date: now.subtract(const Duration(days: 3)),
-            note: 'Moving forward with other candidates',
-          ),
-        ],
-      ),
-    ];
+    final target = data.trashedJobs[idx];
+    final restored = target.copyWith(
+      clearDeletedAt: true,
+      lastUpdated: now,
+    );
+    final updatedTrash =
+        data.trashedJobs.where((j) => j.id != jobId).toList();
+    final updatedJobs = [
+      restored,
+      ...data.jobs.where((j) => j.id != jobId),
+    ]..sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
 
-    data = data.copyWith(jobs: samples, updatedAt: now);
+    data = data.copyWith(
+      jobs: updatedJobs,
+      trashedJobs: updatedTrash,
+      updatedAt: now,
+    );
     await _settings.saveCloudData(data);
-    statusMessage = 'Loaded 4 sample jobs to preview Trackly.';
+    statusMessage = 'Restored ${restored.company} from Delete Bin.';
     notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> permanentlyDeleteFromTrash(String jobId) async {
+    final now = DateTime.now();
+    final updatedTrash =
+        data.trashedJobs.where((j) => j.id != jobId).toList();
+    data = data.copyWith(
+      trashedJobs: updatedTrash,
+      deletedJobIds: {...data.deletedJobIds, jobId},
+      updatedAt: now,
+    );
+    await _settings.saveCloudData(data);
+    statusMessage = 'Permanently deleted item from Delete Bin.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  Future<void> emptyTrash() async {
+    if (data.trashedJobs.isEmpty) return;
+    final now = DateTime.now();
+    final allTrashedIds = data.trashedJobs.map((j) => j.id).toSet();
+    data = data.copyWith(
+      trashedJobs: const [],
+      deletedJobIds: {...data.deletedJobIds, ...allTrashedIds},
+      updatedAt: now,
+    );
+    await _settings.saveCloudData(data);
+    statusMessage = 'Emptied Delete Bin.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  void purgeExpiredTrashNow({DateTime? nowOverride}) {
+    final purged = data.purgeExpiredTrash(nowOverride: nowOverride);
+    if (!identical(purged, data)) {
+      data = purged;
+      _settings.saveCloudData(data);
+      notifyListeners();
+    }
   }
 }

@@ -15,6 +15,7 @@ class AiEmailClassification {
   final String role;
   final JobStatus status;
   final String summary;
+  final String evidenceQuote;
   final double confidence;
 
   const AiEmailClassification({
@@ -23,6 +24,7 @@ class AiEmailClassification {
     required this.role,
     required this.status,
     required this.summary,
+    this.evidenceQuote = '',
     required this.confidence,
   });
 
@@ -33,6 +35,10 @@ class AiEmailClassification {
       role: (json['role'] as String? ?? '').trim(),
       status: JobStatus.fromString(json['status'] as String?),
       summary: (json['summary'] as String? ?? '').trim(),
+      evidenceQuote: (json['evidence'] as String? ??
+              json['evidenceQuote'] as String? ??
+              '')
+          .trim(),
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.8,
     );
   }
@@ -148,6 +154,7 @@ Analyze each email below and return ONLY a valid JSON array with one object per 
     "role": string,
     "status": "applied" | "test" | "interview" | "offer" | "rejected",
     "summary": string,
+    "evidence": string,
     "confidence": number
   }
 ]
@@ -165,6 +172,7 @@ Rules:
 - "company": clean company name (e.g. "BlackRock", "Stripe").
 - "role": job title if mentioned, otherwise "General Role".
 - "summary": max 12 words describing what happened.
+- "evidence": exact short sentence or line quoted from the email showing why it got that status (especially for rejections/interviews/offers), or "".
 
 Emails:
 $itemsBuffer
@@ -322,6 +330,7 @@ Analyze the email below and return ONLY valid JSON with these exact keys:
   "role": string,
   "status": "applied" | "test" | "interview" | "offer" | "rejected",
   "summary": string,
+  "evidence": string,
   "confidence": number
 }
 
@@ -337,6 +346,7 @@ Rules:
 - "company": clean company name (e.g. "Stripe", not "Stripe Recruiting Team").
 - "role": job title if mentioned, otherwise "General Role".
 - "summary": max 12 words describing what happened (e.g. "Invited to 30-min recruiter call next week").
+- "evidence": copy one exact short sentence/line from the email proving this status (especially why it was rejected or invited), or "".
 - "confidence": 0.0 to 1.0.
 
 Email details:
@@ -397,50 +407,72 @@ Body: ${email.bodyText}
 
     JobStatus? status;
     String summary = email.subject;
+    var matchedPhrases = <String>[];
 
-    if (text.contains('job offer') ||
-        text.contains('pleased to offer') ||
-        text.contains('excited to offer') ||
-        text.contains('offer letter')) {
+    const offerPhrases = [
+      'job offer',
+      'pleased to offer',
+      'excited to offer',
+      'offer letter',
+    ];
+    const rejectPhrases = [
+      'unfortunately',
+      'not be moving forward',
+      'not moving forward',
+      'decided not to move forward',
+      'move forward with other',
+      'pursuing other candidates',
+      'other candidates',
+      'other applicants',
+      'decided not to proceed',
+      'position has been filled',
+      'not selected',
+    ];
+    const interviewPhrases = [
+      'interview',
+      'schedule a call',
+      'speak with you',
+      'chat with our team',
+      'meet with',
+    ];
+    const testPhrases = [
+      'assessment',
+      'coding challenge',
+      'online test',
+      'hackerrank',
+      'codility',
+      'codesignal',
+      'take-home',
+    ];
+    const appliedPhrases = [
+      'thank you for applying',
+      'thanks for applying',
+      'application was sent',
+      'application received',
+      'received your application',
+      'we received your resume',
+    ];
+
+    if (offerPhrases.any(text.contains)) {
       status = JobStatus.offer;
       summary = 'Job offer update received';
-    } else if (text.contains('unfortunately') ||
-        text.contains('not be moving forward') ||
-        text.contains('not moving forward') ||
-        text.contains('decided not to move forward') ||
-        text.contains('move forward with other') ||
-        text.contains('pursuing other candidates') ||
-        text.contains('other candidates') ||
-        text.contains('other applicants') ||
-        text.contains('decided not to proceed') ||
-        text.contains('position has been filled') ||
-        text.contains('not selected')) {
+      matchedPhrases = offerPhrases;
+    } else if (rejectPhrases.any(text.contains)) {
       status = JobStatus.rejected;
       summary = 'Application not moving forward';
-    } else if (text.contains('interview') ||
-        text.contains('schedule a call') ||
-        text.contains('speak with you') ||
-        text.contains('chat with our team') ||
-        text.contains('meet with')) {
+      matchedPhrases = rejectPhrases;
+    } else if (interviewPhrases.any(text.contains)) {
       status = JobStatus.interview;
       summary = 'Interview or call invitation';
-    } else if (text.contains('assessment') ||
-        text.contains('coding challenge') ||
-        text.contains('online test') ||
-        text.contains('hackerrank') ||
-        text.contains('codility') ||
-        text.contains('codesignal') ||
-        text.contains('take-home')) {
+      matchedPhrases = interviewPhrases;
+    } else if (testPhrases.any(text.contains)) {
       status = JobStatus.test;
       summary = 'Assessment or test invitation';
-    } else if (text.contains('thank you for applying') ||
-        text.contains('thanks for applying') ||
-        text.contains('application was sent') ||
-        text.contains('application received') ||
-        text.contains('received your application') ||
-        text.contains('we received your resume')) {
+      matchedPhrases = testPhrases;
+    } else if (appliedPhrases.any(text.contains)) {
       status = JobStatus.applied;
       summary = 'Application confirmation received';
+      matchedPhrases = appliedPhrases;
     }
 
     if (status == null) {
@@ -456,6 +488,7 @@ Body: ${email.bodyText}
 
     final company = _guessCompanyFromSender(email.from, email.subject);
     final role = _guessRoleFromSubject(email.subject);
+    final evidence = _extractMatchingSentence(email.bodyText, matchedPhrases);
 
     return AiEmailClassification(
       isJobEmail: true,
@@ -463,8 +496,26 @@ Body: ${email.bodyText}
       role: role,
       status: status,
       summary: summary,
+      evidenceQuote: evidence,
       confidence: 0.65,
     );
+  }
+
+  static String _extractMatchingSentence(
+    String bodyText,
+    List<String> phrases,
+  ) {
+    final normalized = bodyText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (normalized.isEmpty) return '';
+    final sentences = normalized.split(RegExp(r'(?<=[.!?])\s+'));
+    for (final s in sentences) {
+      final lower = s.toLowerCase();
+      if (phrases.any(lower.contains)) {
+        final clean = s.trim();
+        return clean.length > 200 ? '${clean.substring(0, 197)}...' : clean;
+      }
+    }
+    return '';
   }
 
   static String _guessCompanyFromSender(String from, String subject) {

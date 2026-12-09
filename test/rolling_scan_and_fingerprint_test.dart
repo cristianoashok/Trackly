@@ -437,6 +437,10 @@ void main() {
       expect(res.jobsUpdated, 1);
       expect(res.updatedData.jobs.single.status, JobStatus.rejected);
       expect(res.updatedData.jobs.single.role, 'Associate, Product Manager');
+      expect(
+        res.updatedData.jobs.single.timeline.last.evidenceQuote,
+        contains('move forward with other candidates'),
+      );
     });
 
     test('GmailService retries transient 403 rateLimitExceeded and recovers cleanly', () async {

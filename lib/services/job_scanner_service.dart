@@ -321,6 +321,9 @@ class JobScannerService {
                     status: result.status,
                     date: email.receivedAt,
                     note: result.summary,
+                    evidenceQuote: result.evidenceQuote.isNotEmpty
+                        ? result.evidenceQuote
+                        : null,
                     emailSubject: email.subject,
                     emailId: email.id,
                   ),
@@ -430,6 +433,9 @@ class JobScannerService {
           status: classification.status,
           date: email.receivedAt,
           note: classification.summary,
+          evidenceQuote: classification.evidenceQuote.isNotEmpty
+              ? classification.evidenceQuote
+              : null,
           emailSubject: email.subject,
           emailId: email.id,
         ),

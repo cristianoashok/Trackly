@@ -147,25 +147,34 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: JobStatus.values.map((status) {
-                      final isSelected = liveJob.status == status;
-                      return ChoiceChip(
-                        selected: isSelected,
-                        label: Text(status.label),
-                        avatar: Icon(status.icon, size: 16, color: status.color),
-                        onSelected: isSelected
-                            ? null
-                            : (_) async {
-                                await widget.controller.updateJobStatus(
-                                  jobId: liveJob.id,
-                                  newStatus: status,
-                                );
-                              },
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.start,
+                        children: JobStatus.values.map((status) {
+                          final isSelected = liveJob.status == status;
+                          return ChoiceChip(
+                            selected: isSelected,
+                            label: Text(status.label),
+                            avatar: Icon(
+                              status.icon,
+                              size: 16,
+                              color: status.color,
+                            ),
+                            onSelected: isSelected
+                                ? null
+                                : (_) async {
+                                    await widget.controller.updateJobStatus(
+                                      jobId: liveJob.id,
+                                      newStatus: status,
+                                    );
+                                  },
+                          );
+                        }).toList(),
                       );
-                    }).toList(),
+                    },
                   ),
                   const SizedBox(height: 20),
                   Text(
@@ -183,73 +192,126 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                     )
                   else
                     ...liveJob.timeline.reversed.map(
-                      (event) => Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        elevation: 0,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest
-                            .withValues(alpha: 0.45),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(event.status.icon,
-                                  size: 18, color: event.status.color),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          event.status.label,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            color: event.status.color,
+                      (event) {
+                        final isRejected = event.status == JobStatus.rejected;
+                        final evidence = (event.evidenceQuote ?? '').trim();
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          elevation: 0,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 24,
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: Icon(
+                                      event.status.icon,
+                                      size: 18,
+                                      color: event.status.color,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              event.status.label,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                color: event.status.color,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                        Flexible(
-                                          child: Text(
+                                          const SizedBox(width: 8),
+                                          Text(
                                             dateFmt.format(event.date),
-                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.right,
                                             style: Theme.of(context)
                                                 .textTheme
                                                 .bodySmall,
                                           ),
+                                        ],
+                                      ),
+                                      if (event.note.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(event.note),
+                                      ],
+                                      if (evidence.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: (isRejected
+                                                    ? Colors.red
+                                                    : event.status.color)
+                                                .withValues(alpha: 0.08),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border(
+                                              left: BorderSide(
+                                                color: isRejected
+                                                    ? Colors.red
+                                                    : event.status.color,
+                                                width: 3,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            isRejected
+                                                ? 'Email line: "$evidence"'
+                                                : 'Matched line: "$evidence"',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  fontStyle: FontStyle.italic,
+                                                  height: 1.35,
+                                                ),
+                                          ),
                                         ),
                                       ],
-                                    ),
-                                    if (event.note.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(event.note),
+                                      if (event.emailSubject != null &&
+                                          event.emailSubject!.isNotEmpty) ...[
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Email: ${event.emailSubject}',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
                                     ],
-                                    if (event.emailSubject != null &&
-                                        event.emailSubject!.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Email: ${event.emailSubject}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ],
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   const SizedBox(height: 16),
                   Text(
@@ -278,9 +340,10 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                           final confirmed = await showDialog<bool>(
                             context: context,
                             builder: (ctx) => AlertDialog(
-                              title: const Text('Delete Job?'),
+                              title: const Text('Move to Delete Bin?'),
                               content: Text(
-                                'Remove ${liveJob.company} (${liveJob.role}) from Trackly?',
+                                'Move ${liveJob.company} (${liveJob.role}) to Delete Bin? '
+                                'You can recover it within 30 days before it auto-deletes.',
                               ),
                               actions: [
                                 TextButton(
@@ -290,7 +353,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                 ),
                                 FilledButton(
                                   onPressed: () => Navigator.of(ctx).pop(true),
-                                  child: const Text('Delete'),
+                                  child: const Text('Move to Bin'),
                                 ),
                               ],
                             ),
@@ -302,7 +365,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                         },
                         icon:
                             const Icon(Icons.delete_outline, color: Colors.red),
-                        label: const Text('Delete',
+                        label: const Text('Move to Bin',
                             style: TextStyle(color: Colors.red)),
                       ),
                       if (hasOtherJobs)
