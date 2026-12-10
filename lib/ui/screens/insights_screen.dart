@@ -11,7 +11,6 @@ import '../widgets/company_logo_avatar.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/nocturne_widgets.dart';
-import 'tab_nav.dart';
 
 /// Insights (Nocturne): response gauge, KPI cards, funnel bars, a 10-day
 /// mini timeline and the upcoming deadline rows.
@@ -61,10 +60,6 @@ class InsightsScreen extends StatelessWidget {
           child: Scaffold(
             backgroundColor: Colors.black,
             extendBody: true,
-            bottomNavigationBar: NocturneDock(
-              current: 1,
-              onSelect: (i) => goToTab(context, controller, from: 1, to: i),
-            ),
             body: SafeArea(
               bottom: false,
               child: Align(
@@ -209,11 +204,10 @@ class InsightsScreen extends StatelessWidget {
 
   Widget _funnelCard(BuildContext context, List<JobApplication> jobs) {
     final counts = {
-      for (final s in JobStatus.values)
-        s: jobs.where((j) => j.status == s).length,
+      for (final st in JobStatus.values)
+        st: jobs.where((j) => j.status == st).length,
     };
     final maxCount = math.max(1, counts.values.fold<int>(0, math.max));
-    const maxH = 140.0;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,52 +215,64 @@ class InsightsScreen extends StatelessWidget {
           const NocturneHeading('Funnel'),
           const SizedBox(height: 18),
           SizedBox(
-            height: maxH + 64,
+            height: 190,
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final s in JobStatus.values)
+                for (final st in JobStatus.values)
                   Expanded(
                     child: Semantics(
-                      label: '${s.label}: ${counts[s]}',
+                      label: '${st.label}: ${counts[st]}',
                       excludeSemantics: true,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 5),
                         child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            Text(
-                              '${counts[s]}',
-                              style: kMono.copyWith(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: statusColor(s),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            TweenAnimationBuilder<double>(
-                              tween: Tween<double>(
-                                begin: 0,
-                                end: math.max(
-                                    4.0, maxH * counts[s]! / maxCount),
-                              ),
-                              duration: TracklyMotion.d(context,
-                                  const Duration(milliseconds: 1100)),
-                              curve: TracklyTheme.springCurve,
-                              builder: (_, h, _) => Container(
-                                height: math.max(0.0, h),
-                                decoration: BoxDecoration(
-                                  color: statusColor(s),
-                                  borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(16),
-                                    bottom: Radius.circular(4),
-                                  ),
-                                ),
+                            // The bar area takes whatever height is left, so
+                            // the count and label can never be pushed out.
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, c) {
+                                  final barMax = math.max(0.0, c.maxHeight - 24);
+                                  final target = math.max(
+                                      4.0, barMax * counts[st]! / maxCount);
+                                  return Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '${counts[st]}',
+                                        style: kMono.copyWith(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: statusColor(st),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      TweenAnimationBuilder<double>(
+                                        tween: Tween<double>(begin: 0, end: target),
+                                        duration: TracklyMotion.d(context,
+                                            const Duration(milliseconds: 1100)),
+                                        curve: TracklyTheme.springCurve,
+                                        builder: (_, h, _) => Container(
+                                          height: h.clamp(0.0, barMax),
+                                          decoration: BoxDecoration(
+                                            color: statusColor(st),
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                              top: Radius.circular(16),
+                                              bottom: Radius.circular(4),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              s.label,
+                              st.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

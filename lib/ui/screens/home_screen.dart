@@ -15,7 +15,6 @@ import '../widgets/nocturne_widgets.dart';
 import '../widgets/quick_menu.dart';
 import '../widgets/scan_overlay.dart';
 import 'onboarding_screen.dart';
-import 'settings_screen.dart';
 import 'tab_nav.dart';
 
 enum JobSortOption {
@@ -169,11 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openSettingsDirect() {
-    Navigator.of(context).push(
-      TracklyPageRoute(
-        builder: (_) => SettingsScreen(controller: widget.controller),
-      ),
-    );
+    goToTab(context, widget.controller, from: 0, to: 2);
   }
 
   void _openJobDetails(JobApplication job) {
@@ -376,6 +371,16 @@ class _HomeScreenState extends State<HomeScreen> {
         if (ctrl.isInitialized && _onboarding == null) {
           _onboarding = allJobs.isEmpty && ctrl.data.scanStartDate == null;
         }
+        final hideDock = (_onboarding == true &&
+                !ctrl.isScanning &&
+                _finish == null) ||
+            (ctrl.isScanning && _scanExpanded) ||
+            _finish != null;
+        if (TracklyPrefs.dockHidden.value != hideDock) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            TracklyPrefs.dockHidden.value = hideDock;
+          });
+        }
         if (_onboarding == true && !ctrl.isScanning && _finish == null) {
           return OnboardingScreen(
             controller: ctrl,
@@ -422,11 +427,6 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Scaffold(
                 backgroundColor: Colors.black,
                 extendBody: true,
-                bottomNavigationBar: NocturneDock(
-                  current: 0,
-                  onSelect: (i) =>
-                      goToTab(context, widget.controller, from: 0, to: i),
-                ),
                 body: SafeArea(
                   bottom: false,
                   child: Align(

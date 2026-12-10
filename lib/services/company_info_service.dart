@@ -63,15 +63,18 @@ class CompanyInfoService {
       return _memoryCache[cacheKey];
     }
 
-    try {
-      // 1. Search Wikipedia for the best matching company article.
-      final title = await _searchWikipediaTitle(cleanName);
-      String description = '';
-      String? wikiSummaryUrl;
-      String? wikibaseId;
-      String? shortWikiDesc;
+    // Each step is independent: one failed lookup no longer wipes the rest.
+    final names = _nameVariants(cleanName);
+    String description = '';
+    String? wikiSummaryUrl;
+    String? wikibaseId;
+    String? shortWikiDesc;
 
-      if (title != null) {
+    // 1. Wikipedia article (tries "ROCKWOOL Group", then "ROCKWOOL", ...).
+    for (final name in names) {
+      try {
+        final title = await _searchWikipediaTitle(name);
+        if (title == null) continue;
         final summaryUri = Uri.https(
           'en.wikipedia.org',
           '/api/rest_v1/page/summary/${Uri.encodeComponent(title)}',
@@ -79,81 +82,145 @@ class CompanyInfoService {
         final summaryResp = await _client
             .get(summaryUri, headers: _headers)
             .timeout(const Duration(seconds: 6));
-        if (summaryResp.statusCode == 200) {
-          final decoded = jsonDecode(summaryResp.body) as Map<String, dynamic>;
-          final extract = (decoded['extract'] as String? ?? '').trim();
-          shortWikiDesc = (decoded['description'] as String? ?? '').trim();
-          wikibaseId = decoded['wikibase_item'] as String?;
-          final contentUrls =
-              decoded['content_urls'] as Map<String, dynamic>?;
-          final desktop = contentUrls?['desktop'] as Map<String, dynamic>?;
-          wikiSummaryUrl = desktop?['page'] as String?;
-          description = _simplifySummary(extract);
-        }
+        if (summaryResp.statusCode != 200) continue;
+        final decoded = jsonDecode(summaryResp.body) as Map<String, dynamic>;
+        if ((decoded['type'] as String?) == 'disambiguation') continue;
+        final extract = (decoded['extract'] as String? ?? '').trim();
+        if (extract.isEmpty) continue;
+        shortWikiDesc = (decoded['description'] as String? ?? '').trim();
+        wikibaseId = decoded['wikibase_item'] as String?;
+        final contentUrls = decoded['content_urls'] as Map<String, dynamic>?;
+        final desktop = contentUrls?['desktop'] as Map<String, dynamic>?;
+        wikiSummaryUrl = desktop?['page'] as String?;
+        description = _simplifySummary(extract);
+        break;
+      } catch (_) {}
+    }
+
+    // 2. Wikidata id, if Wikipedia didn't give one.
+    if (wikibaseId == null) {
+      for (final name in names) {
+        try {
+          wikibaseId = await _searchWikidataId(name);
+          if (wikibaseId != null) break;
+        } catch (_) {}
       }
+    }
 
-      // 2. Fallback or enrichment via Wikidata structured company facts.
-      wikibaseId ??= await _searchWikidataId(cleanName);
-      String? industry;
-      String? headquarters;
-      String? founded;
-      String? employees;
-      String? ticker;
-      String? revenue;
-      String? netIncome;
-      String? sharePrice;
+    String? industry;
+    String? headquarters;
+    String? founded;
+    String? employees;
+    String? ticker;
+    String? revenue;
+    String? netIncome;
+    String? sharePrice;
 
-      if (wikibaseId != null) {
+    if (wikibaseId != null) {
+      try {
         final facts = await _fetchWikidataFacts(wikibaseId);
-        industry = facts.industry ??
-            (shortWikiDesc != null && shortWikiDesc.isNotEmpty
-                ? _capitalize(shortWikiDesc)
-                : null);
+        industry = facts.industry;
         headquarters = facts.headquarters;
         founded = facts.founded;
         employees = facts.employees;
         ticker = facts.ticker;
         revenue = facts.revenue;
         netIncome = facts.netIncome;
-
         if (description.isEmpty && facts.description != null) {
           description = _capitalize(facts.description!);
         }
-      } else if (shortWikiDesc != null && shortWikiDesc.isNotEmpty) {
-        industry = _capitalize(shortWikiDesc);
-      }
+      } catch (_) {}
+    }
+    if (industry == null && shortWikiDesc != null && shortWikiDesc.isNotEmpty) {
+      industry = _capitalize(shortWikiDesc);
+    }
 
-      if (ticker != null && ticker.isNotEmpty) {
+    // 3. Second free source when there is still no summary.
+    if (description.isEmpty) {
+      for (final name in names) {
+        try {
+          final ddg = await _fetchDuckDuckGoAbstract(name);
+          if (ddg != null) {
+            description = _simplifySummary(ddg.text);
+            wikiSummaryUrl ??= ddg.url;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (ticker != null && ticker.isNotEmpty) {
+      try {
         sharePrice = await _fetchSharePrice(ticker);
-      }
+      } catch (_) {}
+    }
 
-      if (description.isEmpty &&
-          industry == null &&
-          headquarters == null &&
-          sharePrice == null) {
-        return null;
-      }
-
-      final profile = CompanyProfile(
-        companyName: cleanName,
-        simpleDescription: description.isNotEmpty
-            ? description
-            : (industry ?? 'Company background available below.'),
-        industry: industry,
-        headquarters: headquarters,
-        founded: founded,
-        employees: employees,
-        ticker: ticker,
-        sharePrice: sharePrice,
-        revenue: revenue,
-        netIncome: netIncome,
-        sourceUrl: wikiSummaryUrl,
-      );
-      _memoryCache[cacheKey] = profile;
-      return profile;
-    } catch (_) {
+    if (description.isEmpty &&
+        industry == null &&
+        headquarters == null &&
+        sharePrice == null) {
       return null;
     }
+
+    final profile = CompanyProfile(
+      companyName: cleanName,
+      simpleDescription: description.isNotEmpty
+          ? description
+          : (industry ?? 'Company background available below.'),
+      industry: industry,
+      headquarters: headquarters,
+      founded: founded,
+      employees: employees,
+      ticker: ticker,
+      sharePrice: sharePrice,
+      revenue: revenue,
+      netIncome: netIncome,
+      sourceUrl: wikiSummaryUrl,
+    );
+    _memoryCache[cacheKey] = profile;
+    return profile;
+  }
+
+  /// "ROCKWOOL Group" -> ["ROCKWOOL Group", "ROCKWOOL"]; strips legal and
+  /// corporate suffixes so the plain brand name is also tried.
+  static List<String> _nameVariants(String name) {
+    final out = <String>[name];
+    final stripped = name
+        .replaceAll(
+          RegExp(
+            r'[,.]?\s+(group|inc|inc\.|llc|l\.l\.c\.|ltd|ltd\.|limited|corp|corp\.|corporation|co\.?|company|holdings?|plc|ag|se|sa|s\.a\.|a/s|gmbh|n\.v\.|nv|bv|pvt|private)\b\.?',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (stripped.isNotEmpty &&
+        stripped.toLowerCase() != name.toLowerCase()) {
+      out.add(stripped);
+    }
+    return out;
+  }
+
+  /// DuckDuckGo Instant Answer API (free, no key): short abstract, usually
+  /// from Wikipedia, for well-known companies.
+  Future<({String text, String? url})?> _fetchDuckDuckGoAbstract(
+      String name) async {
+    final uri = Uri.https('api.duckduckgo.com', '/', {
+      'q': name,
+      'format': 'json',
+      'no_html': '1',
+      'skip_disambig': '1',
+    });
+    final resp = await _client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 6));
+    if (resp.statusCode != 200) return null;
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final text = (decoded['AbstractText'] as String? ?? '').trim();
+    if (text.isEmpty) return null;
+    final url = (decoded['AbstractURL'] as String? ?? '').trim();
+    return (text: text, url: url.isEmpty ? null : url);
   }
 
   Future<String?> _searchWikipediaTitle(String companyName) async {
@@ -174,6 +241,7 @@ class CompanyInfoService {
     if (results.isEmpty) return null;
 
     final lowerCompany = companyName.toLowerCase();
+    final firstWord = lowerCompany.split(RegExp(r'\s+')).first;
     for (final item in results.whereType<Map<String, dynamic>>()) {
       final title = (item['title'] as String? ?? '').trim();
       if (title.toLowerCase().contains(lowerCompany) ||
@@ -181,7 +249,14 @@ class CompanyInfoService {
         return title;
       }
     }
-    return (results.first as Map<String, dynamic>)['title'] as String?;
+    // Fall back to the first result only if it at least names the brand.
+    for (final item in results.whereType<Map<String, dynamic>>()) {
+      final title = (item['title'] as String? ?? '').trim();
+      if (firstWord.length >= 3 && title.toLowerCase().contains(firstWord)) {
+        return title;
+      }
+    }
+    return null;
   }
 
   Future<String?> _searchWikidataId(String companyName) async {
@@ -342,8 +417,13 @@ class CompanyInfoService {
         .trim();
     if (clean.isEmpty) return '';
     final sentences = clean.split(RegExp(r'(?<=[.!?])\s+'));
-    final picked = sentences.take(2).join(' ').trim();
-    return picked.length > 260 ? '${picked.substring(0, 257)}...' : picked;
+    final buffer = StringBuffer();
+    for (final sentence in sentences.take(6)) {
+      if (buffer.length + sentence.length > 1100) break;
+      if (buffer.isNotEmpty) buffer.write(' ');
+      buffer.write(sentence);
+    }
+    return buffer.isEmpty ? clean : buffer.toString();
   }
 
   static String? _firstEntityIdClaim(dynamic rawClaims) {

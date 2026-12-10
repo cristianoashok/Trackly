@@ -437,7 +437,10 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Typewriter(text: profile.simpleDescription),
+              _ExpandableSummary(
+                text: profile.simpleDescription,
+                sourceUrl: profile.sourceUrl,
+              ),
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -821,27 +824,82 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
   }
 }
 
-/// Reveals text character by character (stops when motion is off).
-class _Typewriter extends StatelessWidget {
+/// Company summary: shows four lines, with Show more / Show less, plus a
+/// link to the source article when there is one.
+class _ExpandableSummary extends StatefulWidget {
   final String text;
+  final String? sourceUrl;
 
-  const _Typewriter({required this.text});
+  const _ExpandableSummary({required this.text, this.sourceUrl});
+
+  @override
+  State<_ExpandableSummary> createState() => _ExpandableSummaryState();
+}
+
+class _ExpandableSummaryState extends State<_ExpandableSummary> {
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
-    final ms = math.min(1500, text.length * 12);
-    return TweenAnimationBuilder<int>(
-      tween: IntTween(begin: 0, end: text.length),
-      duration: TracklyMotion.d(context, Duration(milliseconds: ms)),
-      builder: (_, n, _) => Text(
-        text.substring(0, n.clamp(0, text.length)),
-        semanticsLabel: text,
-        style: const TextStyle(
-          fontSize: 13.5,
-          height: 1.5,
-          color: TracklyColors.text2,
-        ),
-      ),
+    const style = TextStyle(
+      fontSize: 13.5,
+      height: 1.5,
+      color: TracklyColors.text2,
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: 4,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: c.maxWidth);
+        final long = painter.didExceedMaxLines;
+        final url = (widget.sourceUrl ?? '').trim();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimatedSize(
+              duration: TracklyMotion.d(context, TracklyTheme.standardDuration),
+              curve: TracklyTheme.smoothCurve,
+              alignment: Alignment.topCenter,
+              child: Text(
+                widget.text,
+                maxLines: _open ? null : 4,
+                overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+            if (long || url.startsWith('https'))
+              Row(
+                children: [
+                  if (long)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 36),
+                      ),
+                      onPressed: () => setState(() => _open = !_open),
+                      child: Text(_open ? 'Show less' : 'Show more'),
+                    ),
+                  const Spacer(),
+                  if (url.startsWith('https'))
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 36),
+                      ),
+                      onPressed: () => launchUrl(
+                        Uri.parse(url),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      child: const Text('Source'),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 }

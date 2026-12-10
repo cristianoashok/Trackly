@@ -14,7 +14,6 @@ import '../widgets/glass_surface.dart';
 import '../widgets/nocturne_widgets.dart';
 import '../widgets/provider_cards.dart';
 import 'logs_screen.dart';
-import 'tab_nav.dart';
 import 'trash_bin_screen.dart';
 
 /// Settings (Nocturne bento): account, AI reader, auto-scan with inline custom
@@ -164,11 +163,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Scaffold(
             backgroundColor: Colors.black,
             extendBody: true,
-            bottomNavigationBar: NocturneDock(
-              current: 2,
-              onSelect: (i) =>
-                  goToTab(context, widget.controller, from: 2, to: i),
-            ),
             body: SafeArea(
               bottom: false,
               child: Align(

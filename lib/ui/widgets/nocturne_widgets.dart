@@ -27,6 +27,12 @@ class TracklyPrefs {
   TracklyPrefs._();
   /// Jobs screen layout: false = list, true = board.
   static final ValueNotifier<bool> boardView = ValueNotifier<bool>(false);
+
+  /// Selected dock tab: 0 Jobs, 1 Insights, 2 Settings.
+  static final ValueNotifier<int> tab = ValueNotifier<int>(0);
+
+  /// Hides the dock while a full-screen flow (onboarding, scan) is showing.
+  static final ValueNotifier<bool> dockHidden = ValueNotifier<bool>(false);
 }
 
 Color statusColor(JobStatus s) {

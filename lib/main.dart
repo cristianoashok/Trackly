@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'services/app_logger.dart';
 import 'state/trackly_controller.dart';
-import 'ui/screens/home_screen.dart';
+import 'ui/screens/main_shell.dart';
 import 'ui/theme/trackly_theme.dart';
 import 'ui/widgets/nocturne_widgets.dart';
 
@@ -150,7 +150,7 @@ class _TracklyAppState extends State<TracklyApp> {
           );
         },
       ),
-      home: HomeScreen(controller: _controller),
+      home: MainShell(controller: _controller),
     );
   }
 }
