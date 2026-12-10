@@ -271,7 +271,9 @@ class TracklyController extends ChangeNotifier {
       _restartAutoScanTimer();
     } catch (e) {
       AppLogger.instance.error(LogCategory.oauth, 'signInWithGoogle failed: $e');
-      errorMessage = e.toString().replaceFirst('Exception: ', '');
+      errorMessage = e is TimeoutException
+          ? 'Google Sign-In timed out. Please try again.'
+          : e.toString().replaceFirst('Exception: ', '');
       statusMessage = null;
     } finally {
       isSigningIn = false;

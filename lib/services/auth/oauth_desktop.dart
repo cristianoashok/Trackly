@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -67,6 +68,19 @@ class _ResumeObserver with WidgetsBindingObserver {
           );
         })
         .whenComplete(() => WidgetsBinding.instance.removeObserver(this));
+  }
+}
+
+const _keepAlive = MethodChannel('trackly/signin_keepalive');
+
+/// Android only: keeps Trackly from being frozen while the sign-in browser is
+/// in front, so the loopback server below can answer Google's redirect.
+Future<void> _setSignInKeepAlive(bool on) async {
+  if (!Platform.isAndroid) return;
+  try {
+    await _keepAlive.invokeMethod<void>(on ? 'start' : 'stop');
+  } catch (e) {
+    AppLogger.instance.warn(LogCategory.oauth, 'Sign-in keep-alive ${on ? 'start' : 'stop'} failed: $e');
   }
 }
 
@@ -180,6 +194,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       LogCategory.oauth,
       'Launching Google consent browser (mode=$launchMode)...',
     );
+    await _setSignInKeepAlive(true);
     final launched = await launchUrl(authUri, mode: launchMode);
     if (!launched) {
       throw Exception('Could not open browser for Google Sign-In.');
@@ -321,6 +336,7 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       expiry: DateTime.now().toUtc().add(Duration(seconds: expiresIn - 60)),
     );
   } finally {
+    await _setSignInKeepAlive(false);
     await server.close(force: true);
   }
 }
