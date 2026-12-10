@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import '../../models/job_application.dart';
 
-/// Color-coded faded-glossy status pill displayed right next to each job.
+import '../../models/job_application.dart';
+import '../theme/trackly_theme.dart';
+
+/// Design 2 status tag: an 8px flat dot plus the status name in the status
+/// colour. No pill chrome, no gradient, no glow. (Class name kept so existing
+/// screens keep compiling.)
 class StatusPill extends StatelessWidget {
   final JobStatus status;
   final bool compact;
@@ -12,69 +16,48 @@ class StatusPill extends StatelessWidget {
     this.compact = false,
   });
 
+  /// Nocturne status colours. Light mode keeps the model's own colours.
   static Color readableAccent(JobStatus status, Brightness brightness) {
     if (brightness == Brightness.light) return status.color;
     switch (status) {
       case JobStatus.applied:
-        return const Color(0xFF60A5FA);
+        return TracklyColors.applied;
       case JobStatus.test:
-        return const Color(0xFFFBBF24);
+        return TracklyColors.test;
       case JobStatus.interview:
-        return const Color(0xFFC084FC);
+        return TracklyColors.interview;
       case JobStatus.offer:
-        return const Color(0xFF4ADE80);
+        return TracklyColors.offer;
       case JobStatus.rejected:
-        return const Color(0xFFF87171);
+        return TracklyColors.rejected;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final accent = readableAccent(status, brightness);
-    final isDark = brightness == Brightness.dark;
+    final accent = readableAccent(status, Theme.of(context).brightness);
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 10,
-        vertical: compact ? 4 : 5,
-      ),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accent.withValues(alpha: isDark ? 0.22 : 0.14),
-            accent.withValues(alpha: isDark ? 0.10 : 0.06),
-          ],
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
         ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: accent.withValues(alpha: isDark ? 0.38 : 0.28),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            status.icon,
-            size: compact ? 13 : 14.5,
+        const SizedBox(width: 6),
+        Text(
+          status.label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
             color: accent,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+            fontSize: compact ? 12 : 13,
           ),
-          const SizedBox(width: 5),
-          Text(
-            status.label,
-            style: TextStyle(
-              color: accent,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.1,
-              fontSize: compact ? 11.5 : 12.5,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

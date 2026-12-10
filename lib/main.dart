@@ -11,6 +11,15 @@ import 'ui/theme/trackly_theme.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Color(0xFF000000),
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
+
   var handlingError = false;
   final originalOnError = FlutterError.onError;
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -104,7 +113,8 @@ class _TracklyAppState extends State<TracklyApp> {
       debugShowCheckedModeBanner: false,
       theme: TracklyTheme.light(),
       darkTheme: TracklyTheme.dark(),
-      themeMode: ThemeMode.system,
+      // Design 2 "Nocturne" is dark-only for now.
+      themeMode: ThemeMode.dark,
       home: HomeScreen(controller: _controller),
     );
   }
