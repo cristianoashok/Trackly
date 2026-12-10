@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,15 +9,17 @@ import '../../config/app_oauth_config.dart';
 import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
-import '../widgets/glass_surface.dart';
-import 'logs_screen.dart';
-import 'trash_bin_screen.dart';
 import '../theme/trackly_theme.dart';
+import '../widgets/glass_surface.dart';
 import '../widgets/nocturne_widgets.dart';
+import '../widgets/provider_cards.dart';
+import 'logs_screen.dart';
 import 'tab_nav.dart';
+import 'trash_bin_screen.dart';
 
-/// Settings screen for 1-click Google Sign-In, user-chosen AI models with
-/// write-only API key entry, rolling scan memory, and deep diagnostic logs.
+/// Settings (Nocturne bento): account, AI reader, auto-scan with inline custom
+/// interval, scan memory, logging, calm mode, bin and legal. Same controller
+/// calls as before.
 class SettingsScreen extends StatefulWidget {
   final TracklyController controller;
 
@@ -29,8 +32,15 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _apiKeyController;
   late TextEditingController _copilotEndpointController;
+  final _customController = TextEditingController();
   bool _obscureApiKey = true;
   bool _isReplacingApiKey = false;
+  bool _customOpen = false;
+  bool _customHours = false;
+  String? _customError;
+
+  static const _presets = [5, 15, 30, 60, 120, 240];
+  static const _presetLabels = ['5m', '15m', '30m', '1h', '2h', '4h'];
 
   @override
   void initState() {
@@ -44,12 +54,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _apiKeyController.dispose();
     _copilotEndpointController.dispose();
+    _customController.dispose();
     super.dispose();
   }
 
-  void _onProviderChanged(AiProviderType? provider) async {
+  void _toast(String msg, {bool error = false}) {
+    if (mounted) showNocturneToast(context, msg, error: error);
+  }
+
+  Future<void> _onProviderChanged(AiProviderType? provider) async {
     if (provider == null) return;
     await widget.controller.setAiProvider(provider);
+    if (!mounted) return;
     setState(() {
       _apiKeyController.clear();
       _isReplacingApiKey = false;
@@ -68,15 +84,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (picked != null) {
       await widget.controller.setScanStartDate(picked);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Scan start date updated to ${DateFormat('MMM d, yyyy').format(picked)}.',
-            ),
-          ),
-        );
-      }
+      _toast(
+          'Scan start date updated to ${DateFormat('MMM d, yyyy').format(picked)}.');
     }
   }
 
@@ -89,121 +98,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (rawJson == null || !mounted) return;
     try {
       await ctrl.importGoogleOAuthJson(rawJson);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Google Sign-In configured. Tap Sign in with Google.'),
-        ),
-      );
+      _toast('Google Sign-In configured. Tap Sign in with Google.');
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Invalid OAuth JSON: $e')),
-      );
+      _toast('Invalid OAuth JSON: $e', error: true);
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) {
-        final ctrl = widget.controller;
-        final selectedProvider = ctrl.selectedProvider;
-        final dateFmt = DateFormat('MMM d, yyyy');
-
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final disableAnimations = MediaQuery.disableAnimationsOf(context);
-
-        return TracklyBackdrop(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            bottomNavigationBar: NocturneDock(
-              current: 2,
-              onSelect: (i) => goToTab(context, widget.controller, from: 2, to: i),
-            ),
-            appBar: const FrostedAppBar(
-              title: Text('Settings'),
-            ),
-            body: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 740),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  children: [
-                    AnimatedSize(
-                      duration: disableAnimations
-                          ? Duration.zero
-                          : const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      child: Column(
-                        children: [
-                          if (ctrl.errorMessage != null)
-                            _buildFeedbackBanner(
-                              message: ctrl.errorMessage!,
-                              isError: true,
-                              onDismiss: ctrl.clearMessages,
-                            ),
-                          if (ctrl.statusMessage != null)
-                            _buildFeedbackBanner(
-                              message: ctrl.statusMessage!,
-                              isError: false,
-                              onDismiss: ctrl.clearMessages,
-                            ),
-                        ],
-                      ),
-                    ),
-                    _buildSetupChecklistCard(ctrl),
-                    const SizedBox(height: 22),
-                    _sectionHeader(context, 'Account & AI', isDark: isDark),
-                    const SizedBox(height: 10),
-                    _buildGoogleAccountCard(ctrl),
-                    const SizedBox(height: 12),
-                    _buildAiProviderCard(ctrl, selectedProvider),
-                    const SizedBox(height: 24),
-                    _sectionHeader(context, 'Scanning & Schedule', isDark: isDark),
-                    const SizedBox(height: 10),
-                    _buildAutoScanCard(ctrl),
-                    const SizedBox(height: 12),
-                    _buildFingerprintMemoryCard(ctrl, dateFmt),
-                    const SizedBox(height: 24),
-                    _sectionHeader(context, 'Data, Logs & Privacy', isDark: isDark),
-                    const SizedBox(height: 10),
-                    _buildTrashBinCard(ctrl),
-                    const SizedBox(height: 12),
-                    _buildDeepLogsCard(ctrl),
-                    const SizedBox(height: 12),
-                    _buildPrivacyAndLegalCard(),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _sectionHeader(
-    BuildContext context,
-    String title, {
-    required bool isDark,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Text(
-        title.toUpperCase(),
-        style: const TextStyle(
-              fontFamily: TracklyTheme.fontMono,
-              fontSize: 11.5,
-              letterSpacing: 1.2,
-              fontWeight: FontWeight.w500,
-              color: TracklyColors.text3,
-            ),
-      ),
-    );
   }
 
   Future<void> _confirmRemoveDriveData(TracklyController ctrl) async {
@@ -212,7 +110,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Remove Saved Drive Data?'),
+          title: const Text('Remove saved Drive data?'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,13 +138,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: () => Navigator.of(ctx).pop(false),
               child: const Text('Cancel'),
             ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(ctx).colorScheme.error,
-                foregroundColor: Theme.of(ctx).colorScheme.onError,
-              ),
+            NocturneButton.danger(
+              label: 'Remove from Drive',
+              height: 44,
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Remove from Drive'),
             ),
           ],
         ),
@@ -257,91 +152,131 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Widget _buildSetupChecklistCard(TracklyController ctrl) {
-    final googleDone = ctrl.user != null;
-    final aiDone = !ctrl.selectedProvider.requiresApiKey ||
-        ctrl.activeApiKey.trim().isNotEmpty;
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        final dateFmt = DateFormat('MMM d, yyyy');
 
-    return GlassSurface(
-      borderRadius: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _stepChip(
-            label: googleDone ? '1. Google Connected' : '1. Connect Google',
-            done: googleDone,
-          ),
-          _stepChip(
-            label: aiDone ? '2. AI Reader Ready' : '2. AI Model / Key',
-            done: aiDone,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _stepChip({required String label, required bool done}) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = done
-        ? (isDark ? TracklyColors.offer : TracklyColors.offer)
-        : (isDark ? TracklyColors.test : TracklyColors.test);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.32)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-            size: 16,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12.5,
-                color: color,
+        return TracklyBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            extendBody: true,
+            bottomNavigationBar: NocturneDock(
+              current: 2,
+              onSelect: (i) =>
+                  goToTab(context, widget.controller, from: 2, to: i),
+            ),
+            body: SafeArea(
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 740),
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 144),
+                    children: [
+                      const NocturneTitle('Settings'),
+                      AnimatedSize(
+                        duration: TracklyMotion.d(
+                            context, TracklyTheme.standardDuration),
+                        curve: TracklyTheme.smoothCurve,
+                        child: Column(
+                          children: [
+                            if (ctrl.errorMessage != null)
+                              _banner(ctrl.errorMessage!, true,
+                                  ctrl.clearMessages),
+                            if (ctrl.statusMessage != null)
+                              _banner(ctrl.statusMessage!, false,
+                                  ctrl.clearMessages),
+                          ],
+                        ),
+                      ),
+                      _sectionHeader('Account & AI'),
+                      _accountTile(ctrl),
+                      const SizedBox(height: 12),
+                      _aiTile(ctrl),
+                      _sectionHeader('Scanning'),
+                      _autoScanTile(ctrl),
+                      const SizedBox(height: 12),
+                      _halfRow(
+                        _searchStartTile(ctrl, dateFmt),
+                        _fingerprintTile(ctrl),
+                      ),
+                      _sectionHeader('App'),
+                      _loggingTile(ctrl),
+                      const SizedBox(height: 12),
+                      _calmTile(),
+                      _sectionHeader('Data & privacy'),
+                      _halfRow(_binTile(ctrl), _privacyTile()),
+                      const SizedBox(height: 12),
+                      _termsTile(),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildFeedbackBanner({
-    required String message,
-    required bool isError,
-    required VoidCallback onDismiss,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = isError
-        ? (isDark ? TracklyColors.rejected : TracklyColors.rejected)
-        : (isDark ? TracklyColors.offer : TracklyColors.offer);
+  // ------------------------------------------------------------ helpers
+
+  Widget _sectionHeader(String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 24, 4, 10),
+        child: NocturneOverline(title),
+      );
+
+  Widget _halfRow(Widget a, Widget b) => IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: a),
+            const SizedBox(width: 12),
+            Expanded(child: b),
+          ],
+        ),
+      );
+
+  Widget _tileTitle(String title, {String? subtitle}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: TracklyTheme.fontDisplay,
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: TracklyColors.text,
+            ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                  fontSize: 13, height: 1.4, color: TracklyColors.text2),
+            ),
+          ],
+        ],
+      );
+
+  Widget _banner(String message, bool isError, VoidCallback onDismiss) {
+    final color = isError ? TracklyColors.rejected : TracklyColors.success;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassSurface(
         borderRadius: 18,
-        tintColor: isError ? TracklyColors.rejected : TracklyColors.offer,
-        borderColor: color.withValues(alpha: 0.30),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        borderColor: color.withValues(alpha: 0.35),
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         child: Row(
           children: [
             Icon(
-              isError
-                  ? Icons.error_outline_rounded
-                  : Icons.check_circle_outline,
+              isError ? Icons.error_outline_rounded : Icons.check_circle_outline,
               color: color,
               size: 20,
             ),
@@ -353,6 +288,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             IconButton(
+              tooltip: 'Dismiss',
               icon: Icon(Icons.close_rounded, size: 18, color: color),
               onPressed: onDismiss,
             ),
@@ -362,349 +298,292 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildGoogleAccountCard(TracklyController ctrl) {
-    final isSignedIn = ctrl.user != null;
-    final hasOAuth = ctrl.hasAppOAuthConfigured;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  // ------------------------------------------------------------ account
 
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
+  Widget _accountTile(TracklyController ctrl) {
+    final user = ctrl.user;
+    if (user == null) {
+      final hasOAuth = ctrl.hasAppOAuthConfigured;
+      return NocturneTile(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _tileTitle(
+              'Google account',
+              subtitle: hasOAuth
+                  ? 'Sign in once to read job updates and auto-sync your tracker with Google Drive.'
+                  : 'Local build without bundled Sign-In. Build with secrets/dart_defines.json or load OAuth JSON once.',
+            ),
+            const SizedBox(height: 14),
+            if (hasOAuth)
+              NocturneButton(
+                label: 'Sign in with Google',
+                icon: Icons.login_rounded,
+                loading: ctrl.isSigningIn,
+                onPressed: ctrl.isSigningIn ? null : ctrl.signInWithGoogle,
+              )
+            else
+              NocturneButton.glass(
+                label: 'Load OAuth config JSON',
+                icon: Icons.file_upload_outlined,
+                onPressed: () => _showDeveloperOAuthImportDialog(ctrl),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final parts = user.name.trim().split(RegExp(r'\s+'));
+    final initials = parts
+        .where((p) => p.isNotEmpty)
+        .take(2)
+        .map((p) => p[0].toUpperCase())
+        .join();
+
+    return NocturneTile(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                Icons.account_circle_rounded,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
+              Container(
+                width: 52,
+                height: 52,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: TracklyColors.surface2,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: TracklyColors.line2),
+                ),
                 child: Text(
-                  'Google Account (Gmail + Drive Sync)',
+                  initials.isEmpty ? '?' : initials,
                   style: const TextStyle(
                     fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
+                    fontSize: 18,
                     fontWeight: FontWeight.w600,
                     color: TracklyColors.text,
                   ),
                 ),
               ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      user.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: TracklyColors.text,
+                      ),
+                    ),
+                    Text(
+                      user.email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13, color: TracklyColors.text2),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
-          if (isSignedIn) ...[
-            GlassSurface(
-              borderRadius: 14,
-              tintColor: TracklyColors.offer,
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.verified_user_rounded,
-                    color: isDark ? TracklyColors.offer : TracklyColors.offer,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ctrl.user!.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          ctrl.user!.email,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color:
-                                TracklyColors.text2,
-                          ),
-                        ),
-                      ],
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  color: TracklyColors.success,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                'Gmail read-only · Drive file only',
+                style: TextStyle(fontSize: 12.5, color: TracklyColors.success),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              NocturneButton.glass(
+                label: 'Sign out',
+                icon: Icons.logout_rounded,
+                height: 42,
+                onPressed: ctrl.signOut,
+              ),
+              NocturneButton.danger(
+                label: 'Drive data',
+                icon: Icons.cloud_off_outlined,
+                height: 42,
+                onPressed:
+                    ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- AI
+
+  Widget _aiTile(TracklyController ctrl) {
+    final p = ctrl.selectedProvider;
+    final hasSavedKey = ctrl.activeApiKey.trim().isNotEmpty;
+    return NocturneTile(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: TracklyColors.surface2,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: TracklyColors.line2),
+                ),
+                child: const Icon(Icons.auto_awesome_rounded,
+                    color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('AI email reader',
+                        style: TextStyle(
+                            fontSize: 12, color: TracklyColors.text3)),
+                    Text(
+                      p.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: TracklyColors.text,
+                      ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: ctrl.signOut,
-                    child: const Text('Sign Out'),
-                  ),
-                ],
+                    Text(
+                      providerModelLine(p),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12, color: TracklyColors.text2),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextButton.icon(
-              onPressed:
-                  ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
-              icon: const Icon(Icons.cloud_off_outlined, color: TracklyColors.rejected, size: 18),
-              label: const Text(
-                'Remove Saved Drive Data',
-                style: TextStyle(color: TracklyColors.rejected),
+              const SizedBox(width: 8),
+              NocturneButton.glass(
+                label: 'Change',
+                height: 40,
+                onPressed: () async {
+                  final chosen = await showProviderSheet(context, p);
+                  await _onProviderChanged(chosen);
+                },
               ),
-            ),
-          ] else if (hasOAuth) ...[
-            Text(
-              'Sign in once to read job updates and auto-sync your tracker with Google Drive.',
-              style: TextStyle(
-                color: TracklyColors.text2,
-                height: 1.4,
-              ),
-            ),
+            ],
+          ),
+          if (p == AiProviderType.copilot) ...[
             const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: ctrl.isSigningIn ? null : ctrl.signInWithGoogle,
-              icon: ctrl.isSigningIn
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.login_rounded),
-              label: const Text('Sign in with Google'),
+            Builder(
+              builder: (_) {
+                if (_copilotEndpointController.text.trim().isEmpty &&
+                    ctrl.copilotEndpoint.isNotEmpty) {
+                  _copilotEndpointController.text = ctrl.copilotEndpoint;
+                }
+                return TextField(
+                  controller: _copilotEndpointController,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Copilot / GitHub Models endpoint',
+                    hintText:
+                        'https://models.github.ai/inference/chat/completions',
+                  ),
+                );
+              },
             ),
-          ] else ...[
-            Text(
-              'Local build without bundled Sign-In. Build with secrets/dart_defines.json or load OAuth JSON once.',
-              style: TextStyle(
-                color: TracklyColors.text2,
-                height: 1.4,
+            if (hasSavedKey && !_isReplacingApiKey) ...[
+              const SizedBox(height: 10),
+              NocturneButton.glass(
+                label: 'Save endpoint',
+                icon: Icons.link_rounded,
+                height: 42,
+                onPressed: () async {
+                  await ctrl.saveCopilotEndpoint(
+                      _copilotEndpointController.text);
+                  _toast('Copilot endpoint updated.');
+                },
               ),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => _showDeveloperOAuthImportDialog(ctrl),
-              icon: const Icon(Icons.file_upload_outlined),
-              label: const Text('Load OAuth Config JSON'),
-            ),
+            ],
+          ],
+          if (p.requiresApiKey) ...[
+            const SizedBox(height: 14),
+            if (hasSavedKey && !_isReplacingApiKey)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                decoration: BoxDecoration(
+                  color: TracklyColors.surface2,
+                  borderRadius: BorderRadius.circular(TracklyTheme.inputRadius),
+                  border: Border.all(color: TracklyColors.line),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.key_rounded,
+                        color: TracklyColors.success, size: 18),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'API key saved on this device',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w500,
+                          color: TracklyColors.text,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _apiKeyController.clear();
+                        _obscureApiKey = true;
+                        _isReplacingApiKey = true;
+                      }),
+                      child: const Text('Replace'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await ctrl.clearApiKey(p);
+                        _toast('${p.displayName} API key removed.');
+                      },
+                      child: const Text('Remove',
+                          style: TextStyle(color: TracklyColors.rejected)),
+                    ),
+                  ],
+                ),
+              )
+            else
+              _apiKeyEditor(ctrl, p, showCancel: hasSavedKey),
           ],
         ],
       ),
     );
   }
 
-  Widget _buildAiProviderCard(
+  Widget _apiKeyEditor(
     TracklyController ctrl,
-    AiProviderType selectedProvider,
-  ) {
-    final hasSavedKey = ctrl.activeApiKey.trim().isNotEmpty;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.auto_awesome_rounded,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'AI Email Reader',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<AiProviderType>(
-            initialValue: selectedProvider,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'AI Model / Provider',
-            ),
-            items: AiProviderType.values.map((provider) {
-              return DropdownMenuItem(
-                value: provider,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        provider.displayName,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: provider.isActiveForScanning
-                            ? TracklyColors.offer.withValues(alpha: 0.14)
-                            : Colors.grey.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        provider.badgeLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: provider.isActiveForScanning
-                              ? (isDark
-                                  ? TracklyColors.offer
-                                  : TracklyColors.offer)
-                              : Colors.grey.shade700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
-            onChanged: _onProviderChanged,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            selectedProvider.helperDescription,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: TracklyColors.text2,
-                ),
-          ),
-          AnimatedSize(
-            duration: disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: selectedProvider.requiresApiKey
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 12),
-                      if (hasSavedKey && !_isReplacingApiKey)
-                        GlassSurface(
-                          borderRadius: 14,
-                          tintColor: TracklyColors.offer,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.key_rounded,
-                                color: isDark
-                                    ? TracklyColors.offer
-                                    : TracklyColors.offer,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  '${selectedProvider.displayName} API Key Saved ✓',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    color: isDark
-                                        ? TracklyColors.offer
-                                        : TracklyColors.offer,
-                                  ),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _apiKeyController.clear();
-                                    _obscureApiKey = true;
-                                    _isReplacingApiKey = true;
-                                  });
-                                },
-                                child: const Text('Replace'),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  await ctrl.clearApiKey(selectedProvider);
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          '${selectedProvider.displayName} API key removed.',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                                child: const Text('Remove'),
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        _buildApiKeyEditor(
-                          ctrl,
-                          selectedProvider,
-                          showCancel: hasSavedKey,
-                        ),
-                      if (selectedProvider == AiProviderType.copilot) ...[
-                        const SizedBox(height: 10),
-                        Builder(
-                          builder: (_) {
-                            if (_copilotEndpointController.text
-                                    .trim()
-                                    .isEmpty &&
-                                ctrl.copilotEndpoint.isNotEmpty) {
-                              _copilotEndpointController.text =
-                                  ctrl.copilotEndpoint;
-                            }
-                            return TextField(
-                              controller: _copilotEndpointController,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              decoration: const InputDecoration(
-                                labelText: 'Copilot / GitHub Models Endpoint',
-                                hintText:
-                                    'https://models.github.ai/inference/chat/completions',
-                              ),
-                            );
-                          },
-                        ),
-                        if (hasSavedKey && !_isReplacingApiKey) ...[
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                await ctrl.saveCopilotEndpoint(
-                                  _copilotEndpointController.text,
-                                );
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Copilot endpoint updated.'),
-                                    ),
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.link_rounded, size: 18),
-                              label: const Text('Save Endpoint'),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ],
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildApiKeyEditor(
-    TracklyController ctrl,
-    AiProviderType selectedProvider, {
+    AiProviderType p, {
     required bool showCancel,
   }) {
     return Column(
@@ -716,12 +595,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           enableSuggestions: false,
           obscureText: _obscureApiKey,
           decoration: InputDecoration(
-            labelText: '${selectedProvider.displayName} API Key',
-            hintText: selectedProvider.apiKeyHint,
+            labelText: '${p.displayName} API key',
+            hintText: p.apiKeyHint,
             suffixIcon: IconButton(
-              icon: Icon(
-                _obscureApiKey ? Icons.visibility : Icons.visibility_off,
-              ),
+              tooltip: _obscureApiKey ? 'Show key' : 'Hide key',
+              icon: Icon(_obscureApiKey
+                  ? Icons.visibility_rounded
+                  : Icons.visibility_off_rounded),
               onPressed: () =>
                   setState(() => _obscureApiKey = !_obscureApiKey),
             ),
@@ -732,42 +612,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
           spacing: 10,
           runSpacing: 8,
           children: [
-            FilledButton.icon(
+            NocturneButton(
+              label: 'Save API key',
+              icon: Icons.key_rounded,
+              height: 44,
               onPressed: () async {
                 final keyText = _apiKeyController.text.trim();
                 if (keyText.isEmpty) return;
-                await ctrl.saveApiKey(selectedProvider, keyText);
-                if (selectedProvider == AiProviderType.copilot) {
+                await ctrl.saveApiKey(p, keyText);
+                if (p == AiProviderType.copilot) {
                   await ctrl.saveCopilotEndpoint(
-                    _copilotEndpointController.text,
-                  );
+                      _copilotEndpointController.text);
                 }
-                if (mounted) {
-                  setState(() {
-                    _apiKeyController.clear();
-                    _isReplacingApiKey = false;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        '${selectedProvider.displayName} key saved on this device.',
-                      ),
-                    ),
-                  );
-                }
+                if (!mounted) return;
+                setState(() {
+                  _apiKeyController.clear();
+                  _isReplacingApiKey = false;
+                });
+                _toast('${p.displayName} key saved on this device.');
               },
-              icon: const Icon(Icons.key_rounded),
-              label: const Text('Save API Key'),
             ),
             if (showCancel)
-              TextButton(
-                onPressed: () {
-                  setState(() {
-                    _apiKeyController.clear();
-                    _isReplacingApiKey = false;
-                  });
-                },
-                child: const Text('Cancel'),
+              NocturneButton(
+                kind: NocturneButtonKind.ghost,
+                label: 'Cancel',
+                height: 44,
+                onPressed: () => setState(() {
+                  _apiKeyController.clear();
+                  _isReplacingApiKey = false;
+                }),
               ),
           ],
         ),
@@ -775,333 +648,321 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildAutoScanCard(TracklyController ctrl) {
-    const presets = [5, 15, 30, 60, 120, 240];
-    final currentMinutes = ctrl.autoScanIntervalMinutes;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+  // ----------------------------------------------------------- auto-scan
 
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
+  String _everyLabel(int mins) =>
+      mins % 60 == 0 ? 'every ${mins ~/ 60} h' : 'every $mins min';
+
+  Future<void> _setCustomInterval(TracklyController ctrl) async {
+    final n = int.tryParse(_customController.text.trim());
+    if (n == null) {
+      setState(() => _customError = 'Enter a number.');
+      return;
+    }
+    final mins = _customHours ? n * 60 : n;
+    if (mins < 5) {
+      setState(() => _customError = 'Minimum is 5 minutes.');
+      return;
+    }
+    if (mins > 1440) {
+      setState(() => _customError = 'Maximum is 24 hours.');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await ctrl.setAutoScan(intervalMinutes: mins);
+    if (!mounted) return;
+    setState(() {
+      _customOpen = false;
+      _customError = null;
+    });
+  }
+
+  Widget _autoScanTile(TracklyController ctrl) {
+    final current = ctrl.autoScanIntervalMinutes;
+    final presetIndex = _presets.indexOf(current);
+    final isCustom = presetIndex < 0;
+
+    return NocturneTile(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                Icons.schedule_rounded,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Auto-Scan Schedule',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
+                child: _tileTitle(
+                  'Auto-scan',
+                  subtitle: ctrl.autoScanEnabled
+                      ? 'Scans your inbox and syncs Drive ${_everyLabel(current)}.'
+                      : 'Off. Runs only when you tap Scan.',
                 ),
+              ),
+              const SizedBox(width: 12),
+              NocturneToggle(
+                value: ctrl.autoScanEnabled,
+                semanticLabel: 'Auto-scan',
+                onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-scan inbox & sync Drive'),
-            subtitle: Text(
-              ctrl.autoScanEnabled
-                  ? 'Every $currentMinutes min (plus Android background alerts every >=15m).'
-                  : 'Off — runs only when you tap Scan.',
-              style: TextStyle(
-                color: TracklyColors.text2,
-              ),
-            ),
-            value: ctrl.autoScanEnabled,
-            onChanged: (enabled) => ctrl.setAutoScan(enabled: enabled),
-          ),
           AnimatedSize(
-            duration: disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: ctrl.autoScanEnabled
-                ? Column(
+            duration: TracklyMotion.d(context, TracklyTheme.standardDuration),
+            curve: TracklyTheme.smoothCurve,
+            child: !ctrl.autoScanEnabled
+                ? const SizedBox(width: double.infinity)
+                : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      const SizedBox(height: 16),
+                      NocturneSegmented(
+                        labels: _presetLabels,
+                        selected: presetIndex,
+                        onSelect: (i) =>
+                            ctrl.setAutoScan(intervalMinutes: _presets[i]),
+                      ),
                       const SizedBox(height: 10),
                       const Text(
-                        'Scan interval',
+                        'On Android, background checks also run at least every 15 min.',
                         style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
+                            fontSize: 12, color: TracklyColors.text3),
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          ...presets.map((mins) {
-                            final selected = currentMinutes == mins;
-                            final label = mins >= 60 && mins % 60 == 0
-                                ? '${mins ~/ 60} h'
-                                : '$mins min';
-                            return NocturnePill(
-                              selected: selected,
-                              label: label,
-                              onTap: () =>
-                                  ctrl.setAutoScan(intervalMinutes: mins),
-                            );
-                          }),
-                          NocturnePill(
-                            selected: !presets.contains(currentMinutes),
-                            label: presets.contains(currentMinutes)
-                                ? 'Custom'
-                                : 'Custom · $currentMinutes min',
-                            onTap: () async {
-                              final mins = await showDialog<int>(
-                                context: context,
-                                builder: (_) => _CustomMinutesDialog(
-                                  initialMinutes: currentMinutes,
-                                ),
-                              );
-                              if (mins != null) {
-                                await ctrl.setAutoScan(intervalMinutes: mins);
-                              }
-                            },
+                      const SizedBox(height: 12),
+                      if (!_customOpen)
+                        SizedBox(
+                          width: double.infinity,
+                          child: NocturnePill(
+                            label: isCustom
+                                ? 'Custom · ${_everyLabel(current)}'
+                                : 'Custom interval',
+                            icon: Icons.edit_outlined,
+                            selected: isCustom,
+                            dashed: !isCustom,
+                            onTap: () => setState(() {
+                              _customOpen = true;
+                              _customError = null;
+                              _customHours =
+                                  isCustom && current % 60 == 0;
+                              _customController.text = isCustom
+                                  ? '${_customHours ? current ~/ 60 : current}'
+                                  : '';
+                            }),
+                          ),
+                        )
+                      else
+                        _customEditor(ctrl),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _customEditor(TracklyController ctrl) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 110,
+              child: TextField(
+                controller: _customController,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: kMono.copyWith(fontSize: 16, color: TracklyColors.text),
+                decoration: const InputDecoration(
+                  counterText: '',
+                  hintText: '45',
+                ),
+                onSubmitted: (_) => _setCustomInterval(ctrl),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: NocturneSegmented(
+                labels: const ['Minutes', 'Hours'],
+                selected: _customHours ? 1 : 0,
+                onSelect: (i) => setState(() => _customHours = i == 1),
+              ),
+            ),
+          ],
+        ),
+        if (_customError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                _customError!,
+                style:
+                    const TextStyle(fontSize: 12, color: TracklyColors.danger),
+              ),
+            ),
+          ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            NocturneButton(
+              kind: NocturneButtonKind.ghost,
+              label: 'Cancel',
+              height: 42,
+              onPressed: () => setState(() {
+                _customOpen = false;
+                _customError = null;
+              }),
+            ),
+            const SizedBox(width: 8),
+            NocturneButton(
+              label: 'Set interval',
+              height: 42,
+              onPressed: () => _setCustomInterval(ctrl),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------- scan memory (halves)
+
+  Widget _searchStartTile(TracklyController ctrl, DateFormat dateFmt) {
+    final start = ctrl.data.scanStartDate;
+    final last = ctrl.data.lastScanDate;
+    return NocturneTile(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const NocturneOverline('Search start'),
+          const SizedBox(height: 8),
+          Text(
+            start == null ? 'Not set' : dateFmt.format(start),
+            style: const TextStyle(
+              fontFamily: TracklyTheme.fontDisplay,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: TracklyColors.text,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            last == null ? 'Never scanned' : 'Last scan ${dateFmt.format(last)}',
+            style: const TextStyle(fontSize: 12, color: TracklyColors.text3),
+          ),
+          const Spacer(),
+          const SizedBox(height: 12),
+          NocturneButton.glass(
+            label: 'Change date',
+            height: 40,
+            expand: true,
+            onPressed: _pickStartDate,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fingerprintTile(TracklyController ctrl) {
+    final count = ctrl.data.fingerprints.length;
+    return NocturneTile(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const NocturneOverline('Fingerprinted'),
+          const SizedBox(height: 6),
+          CountUpText(
+            count,
+            style: const TextStyle(
+              fontFamily: TracklyTheme.fontDisplay,
+              fontSize: 28,
+              fontWeight: FontWeight.w700,
+              color: TracklyColors.text,
+            ),
+          ),
+          const Text('emails remembered',
+              style: TextStyle(fontSize: 12, color: TracklyColors.text3)),
+          const Spacer(),
+          const SizedBox(height: 12),
+          NocturneButton.glass(
+            label: 'Reset',
+            height: 40,
+            expand: true,
+            onPressed: count == 0
+                ? null
+                : () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Reset scan memory?'),
+                        content: const Text(
+                          'This keeps your job list, but clears remembered email fingerprints '
+                          'so the next scan re-checks from your Start Date.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(false),
+                            child: const Text('Cancel'),
+                          ),
+                          NocturneButton(
+                            label: 'Reset',
+                            height: 44,
+                            onPressed: () => Navigator.of(ctx).pop(true),
                           ),
                         ],
                       ),
-                    ],
-                  )
-                : const SizedBox.shrink(),
+                    );
+                    if (ok == true) await ctrl.resetScanMemory();
+                  },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFingerprintMemoryCard(
-    TracklyController ctrl,
-    DateFormat dateFmt,
-  ) {
-    final startDate = ctrl.data.scanStartDate;
-    final lastScanDate = ctrl.data.lastScanDate;
-    final nextWindowStart = ctrl.data.computeEffectiveQueryStartDate();
-    final fingerprintCount = ctrl.data.fingerprints.length;
+  // ------------------------------------------------------- logging / calm
 
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.fingerprint_rounded,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Rolling Scan Window & Fingerprints',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _infoRow(
-            'Job Search Start Date',
-            startDate == null
-                ? 'Not set (asks on first scan)'
-                : dateFmt.format(startDate),
-          ),
-          _infoRow(
-            'Last Completed Scan',
-            lastScanDate == null
-                ? 'Never scanned yet'
-                : dateFmt.format(lastScanDate),
-          ),
-          _infoRow(
-            'Next Scan Window Starts',
-            nextWindowStart == null
-                ? 'Uses Start Date on first scan'
-                : '${dateFmt.format(nextWindowStart)} -> Today',
-          ),
-          _infoRow(
-            'Fingerprinted Emails Remembered',
-            '$fingerprintCount emails',
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickStartDate,
-                icon: const Icon(Icons.edit_calendar_rounded, size: 18),
-                label: const Text('Change Start Date'),
-              ),
-              TextButton.icon(
-                onPressed: fingerprintCount == 0
-                    ? null
-                    : () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Reset Scan Memory?'),
-                            content: const Text(
-                              'This keeps your job list, but clears remembered email fingerprints '
-                              'so the next scan re-checks from your Start Date.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.of(ctx).pop(false),
-                                child: const Text('Cancel'),
-                              ),
-                              FilledButton(
-                                onPressed: () => Navigator.of(ctx).pop(true),
-                                child: const Text('Reset'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (ok == true) {
-                          await ctrl.resetScanMemory();
-                        }
-                      },
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Reset Fingerprints'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTrashBinCard(TracklyController ctrl) {
-    final trashCount = ctrl.data.trashedJobs.length;
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.delete_outline_rounded,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Delete Bin (30-Day Recovery)',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            trashCount == 0
-                ? 'Empty • Deleted items stay recoverable for 30 days.'
-                : '$trashCount deleted ${trashCount == 1 ? 'job' : 'jobs'} waiting in the bin.',
-            style: TextStyle(
-              color: TracklyColors.text2,
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.of(context).push(
-                TracklyPageRoute(
-                  builder: (_) => TrashBinScreen(controller: ctrl),
-                ),
-              );
-            },
-            icon: const Icon(Icons.auto_delete_outlined, size: 18),
-            label: Text('Open Delete Bin ($trashCount)'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDeepLogsCard(TracklyController ctrl) {
+  Widget _loggingTile(TracklyController ctrl) {
     return AnimatedBuilder(
       animation: AppLogger.instance,
       builder: (context, _) {
+        final on = AppLogger.instance.deepLoggingEnabled;
         final count = AppLogger.instance.entries.length;
-        return GlassSurface(
-          borderRadius: TracklyTheme.cardRadius,
-          padding: const EdgeInsets.all(18),
+        return NocturneTile(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.bug_report_outlined,
-                    size: 20,
-                    color: TracklyColors.text2,
-                  ),
-                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      'Deep Diagnostic Logs',
-                      style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
+                    child: _tileTitle(
+                      'Diagnostic logging',
+                      subtitle:
+                          'Masked in-app logs for OAuth, Drive, Gmail and AI.',
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  NocturneToggle(
+                    value: on,
+                    semanticLabel: 'Diagnostic logging',
+                    onChanged: ctrl.setDeepLoggingEnabled,
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                'Masked in-app logs for OAuth, Drive, Gmail, and AI.',
-                style: TextStyle(
-                  color: TracklyColors.text2,
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Deep Verbose Logging'),
-                value: AppLogger.instance.deepLoggingEnabled,
-                onChanged: ctrl.setDeepLoggingEnabled,
-              ),
-              const SizedBox(height: 4),
-              FilledButton.tonalIcon(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    TracklyPageRoute(
-                      builder: (_) => const LogsScreen(),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.receipt_long_rounded, size: 18),
-                label: Text('View / Copy Logs ($count)'),
+              const SizedBox(height: 14),
+              NocturneButton.glass(
+                label: on
+                    ? 'View / copy logs ($count)'
+                    : 'Turn logging on to view logs',
+                icon: Icons.receipt_long_rounded,
+                expand: true,
+                height: 44,
+                onPressed: on
+                    ? () => Navigator.of(context).push(
+                          TracklyPageRoute(builder: (_) => const LogsScreen()),
+                        )
+                    : null,
               ),
             ],
           ),
@@ -1110,118 +971,176 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildPrivacyAndLegalCard() {
-    final privacyUrl = AppOAuthConfig.privacyPolicyUrl.trim();
-    final termsUrl = AppOAuthConfig.termsOfServiceUrl.trim();
-
-    Future<void> openExternalOrInfo(String url, String fallbackTitle) async {
-      final parsed = Uri.tryParse(url);
-      if (parsed != null && parsed.scheme == 'https') {
-        final ok = await launchUrl(parsed, mode: LaunchMode.externalApplication);
-        if (ok) return;
-      }
-      if (!mounted) return;
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(fallbackTitle),
-          content: const SingleChildScrollView(
-            child: Text(
-              'Trackly requests read-only Gmail access (gmail.readonly) strictly to '
-              'detect job application updates and drive.file strictly to sync your own '
-              'trackly_data.json tracker file.\n\n'
-              'Your emails and job history are stored only on your device and in your '
-              'personal Google Drive—never sold or used for ads or model training, in '
-              'compliance with the Google API Services User Data Policy (Limited Use).\n\n'
-              'You can Sign Out in Settings or revoke access anytime at '
-              'myaccount.google.com/permissions.',
-              style: TextStyle(fontSize: 13.5, height: 1.45),
+  Widget _calmTile() {
+    return ValueListenableBuilder<bool>(
+      valueListenable: TracklyMotion.calm,
+      builder: (context, calm, _) => NocturneTile(
+        child: Row(
+          children: [
+            Expanded(
+              child: _tileTitle(
+                'Calm mode',
+                subtitle: 'Turns off all animation and motion.',
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+            const SizedBox(width: 12),
+            NocturneToggle(
+              value: calm,
+              semanticLabel: 'Calm mode',
+              onChanged: (v) => TracklyMotion.calm.value = v,
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
+  }
 
-    return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(18),
+  // ------------------------------------------------------- bin & legal
+
+  Widget _binTile(TracklyController ctrl) {
+    final count = ctrl.data.trashedJobs.length;
+    return NocturneTile(
+      onTap: () => Navigator.of(context).push(
+        TracklyPageRoute(builder: (_) => TrashBinScreen(controller: ctrl)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.privacy_tip_outlined,
-                size: 20,
-                color: TracklyColors.text2,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Privacy, Permissions & Terms',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
+          const Icon(Icons.delete_outline_rounded,
+              size: 22, color: TracklyColors.text2),
+          const SizedBox(height: 10),
+          const Text('Delete bin',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600, color: TracklyColors.text)),
+          const SizedBox(height: 2),
           Text(
-            'Read-only Gmail access and private Drive backup (trackly_data.json) only.',
-            style: TextStyle(
-              color: TracklyColors.text2,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () =>
-                    openExternalOrInfo(privacyUrl, 'Trackly Privacy Policy'),
-                icon: const Icon(Icons.policy_outlined, size: 18),
-                label: const Text('Privacy Policy'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () =>
-                    openExternalOrInfo(termsUrl, 'Trackly Terms of Service'),
-                icon: const Icon(Icons.description_outlined, size: 18),
-                label: const Text('Terms of Service'),
-              ),
-            ],
+            '$count · 30-day recovery',
+            style: kMono.copyWith(color: TracklyColors.text3),
           ),
         ],
       ),
     );
   }
 
-  Widget _infoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+  Widget _privacyTile() {
+    return NocturneTile(
+      onTap: () => _showPolicySheet(0),
+      child: const Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Icon(Icons.privacy_tip_outlined, size: 22, color: TracklyColors.text2),
+          SizedBox(height: 10),
+          Text('Privacy policy',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600, color: TracklyColors.text)),
+          SizedBox(height: 2),
+          Text('Read-only Gmail',
+              style: TextStyle(fontSize: 12, color: TracklyColors.text3)),
+        ],
+      ),
+    );
+  }
+
+  Widget _termsTile() {
+    return NocturneTile(
+      onTap: () => _showPolicySheet(1),
+      child: const Row(
+        children: [
+          Icon(Icons.description_outlined, size: 22, color: TracklyColors.text2),
+          SizedBox(width: 12),
           Expanded(
-            flex: 4,
-            child: Text(
-              label,
-              style: const TextStyle(fontWeight: FontWeight.w500),
+            child: Text('Terms of service',
+                style: TextStyle(
+                    fontWeight: FontWeight.w600, color: TracklyColors.text)),
+          ),
+          Icon(Icons.chevron_right_rounded, color: TracklyColors.text3),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed != null && parsed.scheme == 'https') {
+      await launchUrl(parsed, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  void _showPolicySheet(int initialTab) {
+    final privacyUrl = AppOAuthConfig.privacyPolicyUrl.trim();
+    final termsUrl = AppOAuthConfig.termsOfServiceUrl.trim();
+    var tab = initialTab;
+    showFrostedModalSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 18),
+                    decoration: BoxDecoration(
+                      color: TracklyColors.line2,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                NocturneSegmented(
+                  labels: const ['Privacy', 'Terms'],
+                  selected: tab,
+                  onSelect: (i) => setSheet(() => tab = i),
+                ),
+                const SizedBox(height: 18),
+                if (tab == 0) ...[
+                  const NocturneHeading('Privacy policy'),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Trackly requests read-only Gmail access (gmail.readonly) strictly to '
+                    'detect job application updates and drive.file strictly to sync your own '
+                    'trackly_data.json tracker file.\n\n'
+                    'Your emails and job history are stored only on your device and in your '
+                    'personal Google Drive—never sold or used for ads or model training, in '
+                    'compliance with the Google API Services User Data Policy (Limited Use).\n\n'
+                    'You can Sign Out in Settings or revoke access anytime at '
+                    'myaccount.google.com/permissions.',
+                    style: TextStyle(height: 1.5, color: TracklyColors.text2),
+                  ),
+                  if (privacyUrl.startsWith('https')) ...[
+                    const SizedBox(height: 16),
+                    NocturneButton.glass(
+                      label: 'Open full privacy policy',
+                      icon: Icons.open_in_new_rounded,
+                      onPressed: () => _openUrl(privacyUrl),
+                    ),
+                  ],
+                ] else ...[
+                  const NocturneHeading('Terms of service'),
+                  const SizedBox(height: 10),
+                  Text(
+                    termsUrl.startsWith('https')
+                        ? 'The full Terms of Service are published online.'
+                        : 'The Terms of Service link is not configured in this build.',
+                    style: const TextStyle(
+                        height: 1.5, color: TracklyColors.text2),
+                  ),
+                  if (termsUrl.startsWith('https')) ...[
+                    const SizedBox(height: 16),
+                    NocturneButton.glass(
+                      label: 'Open terms of service',
+                      icon: Icons.open_in_new_rounded,
+                      onPressed: () => _openUrl(termsUrl),
+                    ),
+                  ],
+                ],
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(flex: 5, child: Text(value)),
-        ],
+        ),
       ),
     );
   }
@@ -1306,74 +1225,10 @@ class _ImportOAuthJsonDialogState extends State<_ImportOAuthJsonDialog> {
           },
           child: const Text('Cancel'),
         ),
-        FilledButton(
+        NocturneButton(
+          label: 'Import & hide',
+          height: 44,
           onPressed: _submit,
-          child: const Text('Import & Hide'),
-        ),
-      ],
-    );
-  }
-}
-
-class _CustomMinutesDialog extends StatefulWidget {
-  final int initialMinutes;
-
-  const _CustomMinutesDialog({required this.initialMinutes});
-
-  @override
-  State<_CustomMinutesDialog> createState() => _CustomMinutesDialogState();
-}
-
-class _CustomMinutesDialogState extends State<_CustomMinutesDialog> {
-  late final TextEditingController _minutesController;
-  String? _errorText;
-
-  @override
-  void initState() {
-    super.initState();
-    _minutesController =
-        TextEditingController(text: widget.initialMinutes.toString());
-  }
-
-  @override
-  void dispose() {
-    _minutesController.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final parsed = int.tryParse(_minutesController.text.trim());
-    if (parsed == null || parsed < 5 || parsed > 1440) {
-      setState(() => _errorText = 'Enter a number between 5 and 1440 minutes.');
-      return;
-    }
-    FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(parsed);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Custom interval'),
-      content: TextField(
-        controller: _minutesController,
-        keyboardType: TextInputType.number,
-        decoration: InputDecoration(
-          labelText: 'Minutes (5 to 1440)',
-          errorText: _errorText,
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            FocusManager.instance.primaryFocus?.unfocus();
-            Navigator.of(context).pop();
-          },
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _save,
-          child: const Text('Save'),
         ),
       ],
     );

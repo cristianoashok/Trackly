@@ -1,10 +1,10 @@
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
+import '../../services/job_scanner_service.dart';
 import '../../state/trackly_controller.dart';
 import '../theme/trackly_theme.dart';
 import '../widgets/company_logo_avatar.dart';
@@ -12,8 +12,9 @@ import '../widgets/first_scan_dialog.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/nocturne_widgets.dart';
-import '../widgets/status_pill.dart';
-import 'insights_screen.dart';
+import '../widgets/quick_menu.dart';
+import '../widgets/scan_overlay.dart';
+import 'onboarding_screen.dart';
 import 'settings_screen.dart';
 import 'tab_nav.dart';
 
@@ -32,8 +33,8 @@ enum JobSortOption {
 
 /// Main Trackly dashboard (Design 2 "Nocturne").
 ///
-/// Visual layer only: all filtering, sorting, scanning and job actions keep
-/// the exact behaviour they had before the redesign.
+/// Visual layer only: filtering, sorting, scanning and job actions keep the
+/// exact behaviour and controller calls they had before the redesign.
 class HomeScreen extends StatefulWidget {
   final TracklyController controller;
 
@@ -53,11 +54,40 @@ class _HomeScreenState extends State<HomeScreen> {
   final _nextUpController = PageController(viewportFraction: 0.86);
   int _nextUpPage = 0;
 
+  // Scan visuals.
+  bool _scanExpanded = false;
+  bool _userScan = false;
+  bool _wasScanning = false;
+  ScanProgress? _lastProgress;
+  (int, int)? _finish;
+  bool _onboardingSkipped = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
     _searchController.dispose();
     _nextUpController.dispose();
     super.dispose();
+  }
+
+  void _onControllerChanged() {
+    final ctrl = widget.controller;
+    if (ctrl.scanProgress != null) _lastProgress = ctrl.scanProgress;
+    if (_wasScanning && !ctrl.isScanning && mounted) {
+      final p = _lastProgress;
+      setState(() {
+        if (_userScan) _finish = (p?.jobsAdded ?? 0, p?.jobsUpdated ?? 0);
+        _userScan = false;
+        _scanExpanded = false;
+      });
+    }
+    _wasScanning = ctrl.isScanning;
   }
 
   // ---------------------------------------------------------------- actions
@@ -66,11 +96,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final ctrl = widget.controller;
     if (ctrl.user == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sign in with Google first to scan Gmail.'),
-        ),
-      );
+      showNocturneToast(context, 'Sign in with Google first to scan Gmail.',
+          error: true);
       _openSettings();
       return;
     }
@@ -84,21 +111,35 @@ class _HomeScreenState extends State<HomeScreen> {
       if (startDate == null) return;
     }
 
+    setState(() {
+      _userScan = true;
+      _scanExpanded = true;
+    });
     await ctrl.scanEmails(firstTimeStartDate: startDate);
   }
 
+  Future<void> _startFromOnboarding(DateTime date) async {
+    final ctrl = widget.controller;
+    if (ctrl.user == null) {
+      showNocturneToast(context, 'Sign in with Google first to scan Gmail.',
+          error: true);
+      return;
+    }
+    setState(() {
+      _userScan = true;
+      _scanExpanded = true;
+    });
+    await ctrl.scanEmails(firstTimeStartDate: date);
+  }
+
   void _openSettings() {
+    goToTab(context, widget.controller, from: 0, to: 2);
+  }
+
+  void _openSettingsDirect() {
     Navigator.of(context).push(
       TracklyPageRoute(
         builder: (_) => SettingsScreen(controller: widget.controller),
-      ),
-    );
-  }
-
-  void _openInsights() {
-    Navigator.of(context).push(
-      TracklyPageRoute(
-        builder: (_) => InsightsScreen(controller: widget.controller),
       ),
     );
   }
@@ -119,83 +160,19 @@ class _HomeScreenState extends State<HomeScreen> {
       (j) => j.id == job.id,
       orElse: () => job,
     );
-    final hasOtherJobs = ctrl.data.jobs.length > 1;
-
-    final action = await showGeneralDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Close menu',
-      barrierColor: TracklyColors.scrimMenu,
-      transitionDuration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : TracklyTheme.standardDuration,
-      pageBuilder: (ctx, _, _) => _QuickMenu(
-        job: liveJob,
-        canMerge: hasOtherJobs,
-      ),
-      transitionBuilder: (ctx, anim, _, child) => FadeTransition(
-        opacity: CurvedAnimation(parent: anim, curve: TracklyTheme.smoothCurve),
-        child: child,
-      ),
+    final action = await showQuickMenu(
+      context,
+      job: liveJob,
+      canMerge: ctrl.data.jobs.length > 1,
     );
-
-    if (action == null || !mounted) return;
-    switch (action) {
-      case 'priority':
-        await ctrl.toggleJobPriority(liveJob.id);
-        break;
-      case 'edit':
-        final edited = await showEditJobDetailsDialog(context, liveJob);
-        if (edited != null && mounted) {
-          await ctrl.updateJobDetails(
-            jobId: liveJob.id,
-            company: edited.company,
-            role: edited.role,
-          );
-        }
-        break;
-      case 'merge':
-        final duplicate = await showMergeDuplicateDialog(
-          context,
-          primaryJob: liveJob,
-          allJobs: ctrl.data.jobs,
-        );
-        if (duplicate != null && mounted) {
-          await ctrl.mergeJobs(
-            primaryJobId: liveJob.id,
-            duplicateJobId: duplicate.id,
-          );
-        }
-        break;
-      case 'details':
-        _openJobDetails(liveJob);
-        break;
-      case 'delete':
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Move to Delete Bin?'),
-            content: Text(
-              'Move ${liveJob.company} (${liveJob.role}) to Delete Bin? '
-              'You can recover it within 30 days before it auto-deletes.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Move to Bin'),
-              ),
-            ],
-          ),
-        );
-        if (confirmed == true) {
-          await ctrl.deleteJob(liveJob.id);
-        }
-        break;
-    }
+    if (!mounted) return;
+    await runQuickAction(
+      context,
+      ctrl,
+      liveJob,
+      action,
+      onDetails: () => _openJobDetails(liveJob),
+    );
   }
 
   int _activeSortWeight(JobStatus status) {
@@ -235,27 +212,26 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Color _statusColor(JobStatus s) {
-    switch (s) {
-      case JobStatus.applied:
-        return TracklyColors.applied;
-      case JobStatus.test:
-        return TracklyColors.test;
-      case JobStatus.interview:
-        return TracklyColors.interview;
-      case JobStatus.offer:
-        return TracklyColors.offer;
-      case JobStatus.rejected:
-        return TracklyColors.rejected;
-    }
-  }
-
-  void _setStatusFilter(JobStatus? status) {
+  void _setStatusFilter(JobStatus status) {
     setState(() {
       _priorityOnly = false;
       _selectedFilter = _selectedFilter == status ? null : status;
     });
   }
+
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _priorityOnly = false;
+      _selectedFilter = null;
+      _searchQuery = '';
+    });
+  }
+
+  bool get _filtering =>
+      _priorityOnly ||
+      _selectedFilter != null ||
+      _searchQuery.trim().isNotEmpty;
 
   // ------------------------------------------------------------------ build
 
@@ -266,6 +242,21 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final allJobs = ctrl.data.jobs;
+
+        if (ctrl.isInitialized &&
+            allJobs.isEmpty &&
+            ctrl.data.scanStartDate == null &&
+            !_onboardingSkipped &&
+            !ctrl.isScanning &&
+            _finish == null) {
+          return OnboardingScreen(
+            controller: ctrl,
+            onStartScan: _startFromOnboarding,
+            onSkip: () => setState(() => _onboardingSkipped = true),
+            onOpenSettings: _openSettingsDirect,
+          );
+        }
+
         final filteredJobs = allJobs.where((job) {
           if (_priorityOnly && !job.isPriority) {
             return false;
@@ -285,62 +276,105 @@ class _HomeScreenState extends State<HomeScreen> {
         }).toList();
         _sortJobs(filteredJobs);
 
-        final disableAnimations = MediaQuery.disableAnimationsOf(context);
+        final p = ctrl.scanProgress ?? _lastProgress;
+        final visual = ScanVisual(
+          checked: p?.totalListed ?? 0,
+          skipped: p?.skippedFingerprinted ?? 0,
+          ignored: p?.ignoredNonJob ?? 0,
+          aiRead: p?.analyzedWithAi ?? 0,
+          added: p?.jobsAdded ?? 0,
+          updated: p?.jobsUpdated ?? 0,
+          message: p?.message ?? 'Starting scan...',
+          providerName: ctrl.selectedProvider.displayName,
+        );
 
-        return TracklyBackdrop(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            bottomNavigationBar: NocturneDock(
-              current: 0,
-              onSelect: (i) => goToTab(context, widget.controller, from: 0, to: i),
-            ),
-            body: SafeArea(
-              bottom: false,
-              child: !ctrl.isInitialized
-                  ? const Center(child: CircularProgressIndicator())
-                  : Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 920),
-                        child: Column(
-                          children: [
-                            _buildHeader(ctrl),
-                            AnimatedSize(
-                              duration: disableAnimations
-                                  ? Duration.zero
-                                  : TracklyTheme.standardDuration,
-                              curve: TracklyTheme.smoothCurve,
-                              child: Column(
-                                children: [
-                                  if (ctrl.isScanning &&
-                                      ctrl.scanProgress != null)
-                                    _buildScanProgressBanner(ctrl),
-                                  if (ctrl.errorMessage != null)
-                                    _buildAlertBanner(
-                                      message: ctrl.errorMessage!,
-                                      isError: true,
-                                      onDismiss: ctrl.clearMessages,
-                                    ),
-                                  if (ctrl.statusMessage != null)
-                                    _buildAlertBanner(
-                                      message: ctrl.statusMessage!,
-                                      isError: false,
-                                      onDismiss: ctrl.clearMessages,
-                                    ),
-                                ],
-                              ),
+        return Stack(
+          children: [
+            TracklyBackdrop(
+              child: Scaffold(
+                backgroundColor: Colors.black,
+                extendBody: true,
+                bottomNavigationBar: NocturneDock(
+                  current: 0,
+                  onSelect: (i) =>
+                      goToTab(context, widget.controller, from: 0, to: i),
+                ),
+                body: SafeArea(
+                  bottom: false,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 920),
+                      child: Column(
+                        children: [
+                          _buildHeader(ctrl),
+                          AnimatedSize(
+                            duration: TracklyMotion.d(
+                                context, TracklyTheme.standardDuration),
+                            curve: TracklyTheme.smoothCurve,
+                            child: Column(
+                              children: [
+                                if (ctrl.errorMessage != null)
+                                  _buildAlertBanner(
+                                    message: ctrl.errorMessage!,
+                                    isError: true,
+                                    onDismiss: ctrl.clearMessages,
+                                  ),
+                                if (ctrl.statusMessage != null)
+                                  _buildAlertBanner(
+                                    message: ctrl.statusMessage!,
+                                    isError: false,
+                                    onDismiss: ctrl.clearMessages,
+                                  ),
+                              ],
                             ),
-                            Expanded(
-                              child: allJobs.isEmpty
-                                  ? _buildEmptyState(ctrl, false)
-                                  : _buildBody(allJobs, filteredJobs, ctrl),
-                            ),
-                          ],
-                        ),
+                          ),
+                          Expanded(
+                            child: !ctrl.isInitialized
+                                ? _buildLoading()
+                                : allJobs.isEmpty
+                                    ? _buildEmptyState(ctrl)
+                                    : _buildBody(allJobs, filteredJobs),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
+                ),
+              ),
             ),
-          ),
+            if (ctrl.isScanning && !_scanExpanded)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 64,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: ScanMiniPill(
+                    percent: visual.percent,
+                    stopping: ctrl.isStoppingScan,
+                    onExpand: () => setState(() => _scanExpanded = true),
+                    onStop: ctrl.stopScan,
+                  ),
+                ),
+              ),
+            if (ctrl.isScanning && _scanExpanded)
+              Positioned.fill(
+                child: ScanRadarScreen(
+                  v: visual,
+                  stopping: ctrl.isStoppingScan,
+                  onStop: ctrl.stopScan,
+                  onMinimise: () => setState(() => _scanExpanded = false),
+                ),
+              ),
+            if (_finish != null)
+              Positioned.fill(
+                child: ScanFinishScreen(
+                  added: _finish!.$1,
+                  updated: _finish!.$2,
+                  onDone: () => setState(() => _finish = null),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -349,50 +383,101 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildBody(
     List<JobApplication> allJobs,
     List<JobApplication> filteredJobs,
-    TracklyController ctrl,
   ) {
     final upcoming = _upcoming(allJobs);
     final header = <Widget>[
       _buildPipeline(allJobs),
-      if (upcoming.isNotEmpty) _buildNextUp(upcoming),
+      if (upcoming.isNotEmpty && !_filtering) _buildNextUp(upcoming),
       _buildSearchAndFilters(allJobs),
     ];
 
     if (_boardView && filteredJobs.isNotEmpty) {
-      return Column(
-        children: [
-          ...header,
-          Expanded(child: _buildBoard(filteredJobs)),
+      return CustomScrollView(
+        slivers: [
+          SliverList(delegate: SliverChildListDelegate(header)),
+          SliverFillRemaining(
+            hasScrollBody: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 420),
+              child: _buildBoard(filteredJobs),
+            ),
+          ),
         ],
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 32),
-      itemCount: header.length +
-          (filteredJobs.isEmpty ? 1 : filteredJobs.length),
-      itemBuilder: (_, i) {
-        if (i < header.length) return header[i];
-        if (filteredJobs.isEmpty) {
-          return SizedBox(
-            height: 320,
-            child: _buildEmptyState(ctrl, allJobs.isNotEmpty),
-          );
+    final items = <Widget>[...header];
+    if (filteredJobs.isEmpty) {
+      items.add(SizedBox(
+        height: 380,
+        child: NocturneEmptyState(
+          icon: Icons.filter_list_off_rounded,
+          title: 'No matches',
+          body: _priorityOnly
+              ? 'No priority jobs yet. Long-press any job to mark it Priority.'
+              : 'No jobs match your current filter or search.',
+          action: NocturneButton.glass(
+            label: 'Clear filters',
+            onPressed: _clearFilters,
+          ),
+        ),
+      ));
+    } else {
+      final grouped = _sortOption == JobSortOption.latestUpdate;
+      String? lastDay;
+      for (var i = 0; i < filteredJobs.length; i++) {
+        final job = filteredJobs[i];
+        if (grouped) {
+          final day = _dayLabel(job.lastUpdated);
+          if (day != lastDay) {
+            lastDay = day;
+            items.add(Padding(
+              padding: EdgeInsets.fromLTRB(24, i == 0 ? 4 : 14, 20, 10),
+              child: NocturneOverline(day),
+            ));
+          }
         }
-        final index = i - header.length;
-        return Padding(
+        items.add(Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: _buildJobCard(filteredJobs[index], index),
-        );
-      },
+          child: _buildJobRow(job, i),
+        ));
+      }
+      items.add(const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: Center(
+          child: Text(
+            'Long-press any card for the quick menu',
+            style: TextStyle(fontSize: 12, color: TracklyColors.text3),
+          ),
+        ),
+      ));
+    }
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 144),
+      children: items,
     );
+  }
+
+  String _dayLabel(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return DateFormat('EEE, MMM d').format(d);
   }
 
   // ----------------------------------------------------------------- header
 
   Widget _buildHeader(TracklyController ctrl) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+      decoration: const BoxDecoration(
+        color: Colors.black,
+        border: Border(bottom: BorderSide(color: TracklyColors.line)),
+      ),
       child: Row(
         children: [
           const TracklyLogoMark(size: 38),
@@ -401,18 +486,17 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: _boardView
                 ? Icons.view_agenda_outlined
                 : Icons.view_column_outlined,
-            tooltip: _boardView ? 'Show list' : 'Show board',
+            tooltip: _boardView ? 'Switch to list view' : 'Switch to board view',
             onPressed: () => setState(() => _boardView = !_boardView),
           ),
           const SizedBox(width: 10),
           if (ctrl.isScanning)
             NocturneIconButton(
-              icon: Icons.stop_rounded,
-              tooltip: ctrl.isStoppingScan ? 'Stopping scan' : 'Stop scan',
-              color: TracklyColors.rejected,
-              borderColor: TracklyColors.rejected.withValues(alpha: 0.5),
-              loading: ctrl.isStoppingScan,
-              onPressed: ctrl.isStoppingScan ? null : ctrl.stopScan,
+              icon: Icons.refresh_rounded,
+              tooltip: 'Open scan progress',
+              color: TracklyColors.success,
+              spinning: true,
+              onPressed: () => setState(() => _scanExpanded = true),
             )
           else
             NocturneIconButton(
@@ -434,15 +518,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final responded = total - countFor(JobStatus.applied);
     final response = total == 0 ? 0 : ((responded * 100) / total).round();
     final priority = allJobs.where((j) => j.isPriority).length;
-    const mono = TextStyle(
-      fontFamily: TracklyTheme.fontMono,
-      fontSize: 12,
-      color: TracklyColors.text3,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
+
+    final shownCount = _priorityOnly
+        ? priority
+        : (_selectedFilter != null ? countFor(_selectedFilter!) : total);
+    final label = _priorityOnly
+        ? 'Priority'
+        : (_selectedFilter?.label ?? 'Applications');
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -450,32 +535,38 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                '$total',
+              CountUpText(
+                shownCount,
                 style: const TextStyle(
                   fontFamily: TracklyTheme.fontDisplay,
-                  fontSize: 44,
+                  fontSize: 30,
                   fontWeight: FontWeight.w700,
                   height: 1,
-                  letterSpacing: -1.5,
                   color: TracklyColors.text,
                 ),
               ),
+              const SizedBox(width: 8),
+              Text(
+                label.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  letterSpacing: 1.4,
+                  color: TracklyColors.text3,
+                ),
+              ),
               const SizedBox(width: 10),
-              const Text(
-                'applications',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  color: TracklyColors.text2,
+              Expanded(
+                child: Text(
+                  '$inPlay in play · $response% response · $priority priority',
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: kMono.copyWith(color: TracklyColors.text2),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text('$inPlay in play · $response% response · $priority priority',
-              style: mono),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           _buildStatusBar(allJobs),
         ],
       ),
@@ -486,43 +577,59 @@ class _HomeScreenState extends State<HomeScreen> {
     final present = JobStatus.values
         .where((s) => allJobs.any((j) => j.status == s))
         .toList();
-    if (present.isEmpty) return const SizedBox(height: 8);
-    return SizedBox(
-      height: 28,
-      child: Row(
-        children: [
-          for (var i = 0; i < present.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
-            Expanded(
-              flex: allJobs.where((j) => j.status == present[i]).length,
-              child: Semantics(
-                button: true,
-                label: 'Filter ${present[i].label}',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _setStatusFilter(present[i]),
-                  child: Align(
-                    alignment: Alignment.center,
-                    child: AnimatedContainer(
-                      duration: TracklyTheme.standardDuration,
-                      curve: TracklyTheme.smoothCurve,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: _statusColor(present[i]).withValues(
-                          alpha: (_selectedFilter == null ||
-                                  _selectedFilter == present[i])
-                              ? 1
-                              : 0.25,
-                        ),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                ),
+    if (present.isEmpty) return const SizedBox(height: 12);
+    return LayoutBuilder(
+      builder: (context, c) {
+        const gap = 4.0;
+        final avail = c.maxWidth - gap * (present.length - 1);
+        final total = allJobs.length;
+        final raw = [
+          for (final s in present)
+            math.max(10.0,
+                avail * allJobs.where((j) => j.status == s).length / total),
+        ];
+        final sum = raw.fold<double>(0, (a, b) => a + b);
+        final widths = [for (final w in raw) w * avail / sum];
+        return SizedBox(
+          height: 28,
+          child: Row(
+            children: [
+              for (var i = 0; i < present.length; i++) ...[
+                if (i > 0) const SizedBox(width: gap),
+                _segment(present[i], widths[i],
+                    allJobs.where((j) => j.status == present[i]).length),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _segment(JobStatus s, double width, int count) {
+    final active = !_priorityOnly && _selectedFilter == s;
+    final dim = (_selectedFilter != null || _priorityOnly) && !active;
+    return Semantics(
+      button: true,
+      selected: active,
+      label: '${s.label}, $count ${count == 1 ? 'job' : 'jobs'}. Filter',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _setStatusFilter(s),
+        child: SizedBox(
+          width: width,
+          child: Center(
+            child: AnimatedContainer(
+              duration: TracklyMotion.d(context, TracklyTheme.standardDuration),
+              curve: TracklyTheme.springCurve,
+              height: active ? 12 : 8,
+              decoration: BoxDecoration(
+                color: statusColor(s).withValues(alpha: dim ? 0.28 : 1),
+                borderRadius: BorderRadius.circular(6),
               ),
             ),
-          ],
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -538,21 +645,13 @@ class _HomeScreenState extends State<HomeScreen> {
             j.status != JobStatus.rejected)
         .toList()
       ..sort((a, b) => a.nextDeadline!.compareTo(b.nextDeadline!));
-    return list.take(8).toList();
-  }
-
-  String _countdown(DateTime when) {
-    final diff = when.difference(DateTime.now());
-    if (diff.isNegative) return 'now';
-    if (diff.inDays >= 1) return '${diff.inDays}d ${diff.inHours % 24}h';
-    if (diff.inHours >= 1) return '${diff.inHours}h ${diff.inMinutes % 60}m';
-    return '${math.max(1, diff.inMinutes)}m';
+    return list;
   }
 
   Widget _buildNextUp(List<JobApplication> upcoming) {
     final page = _nextUpPage.clamp(0, upcoming.length - 1);
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -560,59 +659,46 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
               children: [
-                const Text(
-                  'Next up',
-                  style: TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
+                const NocturneOverline('Next up'),
                 const Spacer(),
-                Text(
-                  '${page + 1} of ${upcoming.length}',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontMono,
-                    fontSize: 12,
-                    color: TracklyColors.text3,
-                  ),
-                ),
+                Text('${page + 1} of ${upcoming.length}', style: kMono),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            height: 138,
-            child: PageView.builder(
-              controller: _nextUpController,
-              padEnds: false,
-              itemCount: upcoming.length,
-              onPageChanged: (p) => setState(() => _nextUpPage = p),
-              itemBuilder: (_, i) => Padding(
-                padding: EdgeInsets.only(
-                  left: i == 0 ? 20 : 6,
-                  right: 6,
+          if (upcoming.length == 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: _buildNextUpCard(upcoming.first),
+            )
+          else
+            SizedBox(
+              height: 178,
+              child: PageView.builder(
+                controller: _nextUpController,
+                padEnds: false,
+                itemCount: upcoming.length,
+                onPageChanged: (p) => setState(() => _nextUpPage = p),
+                itemBuilder: (_, i) => Padding(
+                  padding: EdgeInsets.only(left: i == 0 ? 20 : 6, right: 6),
+                  child: _buildNextUpCard(upcoming[i]),
                 ),
-                child: _buildNextUpCard(upcoming[i]),
               ),
             ),
-          ),
           if (upcoming.length > 1) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 for (var i = 0; i < upcoming.length; i++)
                   AnimatedContainer(
-                    duration: TracklyTheme.standardDuration,
+                    duration:
+                        TracklyMotion.d(context, TracklyTheme.standardDuration),
                     margin: const EdgeInsets.symmetric(horizontal: 3),
                     width: i == page ? 18 : 6,
                     height: 6,
                     decoration: BoxDecoration(
-                      color: i == page
-                          ? TracklyColors.text
-                          : TracklyColors.surface3,
+                      color: i == page ? Colors.white : TracklyColors.line2,
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
@@ -627,105 +713,104 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNextUpCard(JobApplication job) {
     final when = job.nextDeadline!;
     final label = (job.nextDeadlineLabel ?? '').trim();
-    final color = _statusColor(job.status);
+    final color = statusColor(job.status);
     return GlassSurface(
       borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(16),
       onTap: () => _openJobDetails(job),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Row(
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label.isEmpty ? job.status.label : label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                DateFormat('EEE, MMM d · h:mm a').format(when),
+                style: const TextStyle(fontSize: 12, color: TracklyColors.text3),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              CompanyLogoAvatar(
+                company: job.company,
+                domain: job.companyDomain,
+                accentColor: color,
+                size: 44,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration:
-                          BoxDecoration(color: color, shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        label.isEmpty ? job.status.label : label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: color,
-                        ),
+                    Text(
+                      job.company,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: TracklyTheme.fontDisplay,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w600,
+                        color: TracklyColors.text,
                       ),
+                    ),
+                    Text(
+                      job.role,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13, color: TracklyColors.text2),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  job.company,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  job.role,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: TracklyColors.text2,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  DateFormat('EEE, MMM d · h:mm a').format(when),
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontMono,
-                    fontSize: 11.5,
-                    color: TracklyColors.text3,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                _countdown(when),
-                style: const TextStyle(
-                  fontFamily: TracklyTheme.fontMono,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: TracklyColors.text,
+              Expanded(
+                child: Semantics(
+                  label: countdownSemantics(when),
+                  excludeSemantics: true,
+                  child: Text(
+                    formatCountdown(when),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: kMono.copyWith(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: TracklyColors.text,
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-              Container(
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
-                ),
-                child: const Text(
-                  'Open',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.black,
-                  ),
-                ),
+              const SizedBox(width: 12),
+              NocturneButton(
+                label: 'Open',
+                height: 40,
+                onPressed: () => _openJobDetails(job),
               ),
             ],
           ),
@@ -736,32 +821,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ----------------------------------------------------------------- banners
 
-  Widget _buildScanProgressBanner(TracklyController ctrl) {
-    final p = ctrl.scanProgress!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-      child: ScanRadarCard(
-        message: p.message,
-        details:
-            'Checked ${p.totalListed} · Skipped ${p.skippedFingerprinted} · AI ${p.analyzedWithAi}',
-        stopping: ctrl.isStoppingScan,
-        onStop: ctrl.stopScan,
-      ),
-    );
-  }
-
   Widget _buildAlertBanner({
     required String message,
     required bool isError,
     required VoidCallback onDismiss,
   }) {
-    final fg = isError ? TracklyColors.rejected : TracklyColors.offer;
+    final fg = isError ? TracklyColors.rejected : TracklyColors.success;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
       child: GlassSurface(
         borderRadius: 18,
         borderColor: fg.withValues(alpha: 0.35),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         child: Row(
           children: [
             Icon(
@@ -793,9 +864,13 @@ class _HomeScreenState extends State<HomeScreen> {
     int countFor(JobStatus status) =>
         allJobs.where((j) => j.status == status).length;
     final priorityCount = allJobs.where((j) => j.isPriority).length;
+    final pill = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
+      borderSide: const BorderSide(color: TracklyColors.line),
+    );
 
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 12),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         children: [
           Padding(
@@ -803,38 +878,40 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: GlassSurface(
-                    borderRadius: TracklyTheme.inputRadius,
-                    padding: EdgeInsets.zero,
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      decoration: InputDecoration(
-                        hintText: 'Search company, role or note',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: InputDecoration(
+                      hintText: 'Search company, role or note',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      fillColor: TracklyColors.surface1,
+                      border: pill,
+                      enabledBorder: pill,
+                      focusedBorder: pill.copyWith(
+                        borderSide: const BorderSide(color: Color(0xB3FFFFFF)),
+                      ),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: IconButton(
                                 tooltip: 'Clear search',
                                 icon: const Icon(Icons.close_rounded, size: 18),
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() => _searchQuery = '');
                                 },
-                              )
-                            : null,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 13,
-                        ),
+                              ),
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 13,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 PopupMenuButton<JobSortOption>(
                   tooltip: 'Sort jobs (${_sortOption.label})',
                   initialValue: _sortOption,
@@ -848,30 +925,32 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       )
                       .toList(),
-                  child: GlassSurface(
-                    borderRadius: TracklyTheme.inputRadius,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
+                  child: Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: TracklyColors.surface2,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: TracklyColors.line),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        const Icon(Icons.sort_rounded, size: 20),
-                        if (_sortOption != JobSortOption.latestUpdate) ...[
-                          const SizedBox(width: 6),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 72),
-                            child: Text(
-                              _sortOption.shortLabel,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
+                        const Icon(Icons.sort_rounded,
+                            size: 20, color: TracklyColors.text),
+                        if (_sortOption != JobSortOption.latestUpdate)
+                          Positioned(
+                            top: 9,
+                            right: 9,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
                               ),
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -910,7 +989,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   NocturnePill(
                     label: status.label,
                     count: countFor(status),
-                    color: _statusColor(status),
+                    color: statusColor(status),
                     selected: !_priorityOnly && _selectedFilter == status,
                     onTap: () => _setStatusFilter(status),
                   ),
@@ -925,90 +1004,102 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // -------------------------------------------------------------------- rows
 
-  Widget _buildJobCard(JobApplication job, int index) {
+  Widget _buildJobRow(JobApplication job, int index) {
     final dateText = DateFormat('MMM d').format(job.lastUpdated);
-    final accent = _statusColor(job.status);
+    final accent = statusColor(job.status);
+    final isNew = DateTime.now().difference(job.appliedDate).inHours < 24;
 
     return GlassEntrance(
       key: ValueKey('job_${job.id}'),
       index: index,
-      child: GlassSurface(
-        borderRadius: TracklyTheme.cardRadius,
-        onTap: () => _openJobDetails(job),
-        onLongPress: () => _showJobActionPopup(job),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            CompanyLogoAvatar(
-              company: job.company,
-              domain: job.companyDomain,
-              accentColor: accent,
-              size: 46,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
+      child: Opacity(
+        opacity: job.status == JobStatus.rejected ? 0.7 : 1,
+        child: _HoverSpotlight(
+          child: GlassSurface(
+            borderRadius: TracklyTheme.cardRadius,
+            onTap: () => _openJobDetails(job),
+            onLongPress: () => _showJobActionPopup(job),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                CompanyLogoAvatar(
+                  company: job.company,
+                  domain: job.companyDomain,
+                  accentColor: accent,
+                  size: 46,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Flexible(
-                        child: Text(
-                          job.company,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: TracklyTheme.fontDisplay,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: -0.2,
-                            color: TracklyColors.text,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              job.company,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: TracklyTheme.fontDisplay,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                                color: TracklyColors.text,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (job.isPriority) ...[
+                            const SizedBox(width: 6),
+                            const Icon(Icons.star_rounded,
+                                size: 14, color: TracklyColors.test),
+                          ],
+                          if (isNew) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'NEW',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      if (job.isPriority) ...[
-                        const SizedBox(width: 6),
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 15,
-                          color: TracklyColors.test,
-                        ),
-                      ],
+                      const SizedBox(height: 3),
+                      Text(
+                        job.role,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13.5, color: TracklyColors.text2),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    job.role,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      color: TracklyColors.text2,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                StatusPill(status: job.status),
-                const SizedBox(height: 5),
-                Text(
-                  dateText,
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontMono,
-                    fontSize: 11.5,
-                    color: TracklyColors.text3,
-                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatusTag(job.status),
+                    const SizedBox(height: 6),
+                    Text(dateText, style: kMono),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1017,400 +1108,267 @@ class _HomeScreenState extends State<HomeScreen> {
   // ------------------------------------------------------------------- board
 
   Widget _buildBoard(List<JobApplication> jobs) {
-    return ListView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+    return LayoutBuilder(
+      builder: (context, c) {
+        final fraction = math.min(1.0, 256 / c.maxWidth);
+        return PageView(
+          controller: PageController(viewportFraction: fraction),
+          padEnds: true,
+          children: [
+            for (final status in JobStatus.values)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 144),
+                child: _buildBoardColumn(
+                  status,
+                  jobs.where((j) => j.status == status).toList(),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildBoardColumn(JobStatus status, List<JobApplication> jobs) {
+    final color = statusColor(status);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final status in JobStatus.values)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                status.label,
+                style: const TextStyle(
+                  fontFamily: TracklyTheme.fontDisplay,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: TracklyColors.text,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: TracklyColors.tint(color, 0.15),
+                  borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
+                ),
+                child: Text('${jobs.length}',
+                    style: kMono.copyWith(color: color)),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: DashedBorder(
+            radius: TracklyTheme.tileRadius,
+            color: TracklyColors.line,
+            child: Container(
+              decoration: BoxDecoration(
+                color: TracklyColors.boardColumn,
+                borderRadius: BorderRadius.circular(TracklyTheme.tileRadius),
+              ),
+              padding: const EdgeInsets.all(8),
+              child: jobs.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'Nothing here yet',
+                        style: TextStyle(fontSize: 13, color: TracklyColors.text3),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: jobs.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final job = jobs[i];
+                        return GlassSurface(
+                          borderRadius: TracklyTheme.cardRadius,
+                          borderColor: color.withValues(alpha: 0.3),
+                          padding: const EdgeInsets.all(12),
+                          onTap: () => _openJobDetails(job),
+                          onLongPress: () => _showJobActionPopup(job),
+                          child: Row(
+                            children: [
+                              CompanyLogoAvatar(
+                                company: job.company,
+                                domain: job.companyDomain,
+                                accentColor: color,
+                                size: 30,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      job.company,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: TracklyColors.text,
+                                      ),
+                                    ),
+                                    Text(
+                                      job.role,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: TracklyColors.text2,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (job.isPriority)
+                                const Icon(Icons.star_rounded,
+                                    size: 14, color: TracklyColors.test),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------ loading & empty
+
+  Widget _buildLoading() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 144),
+      physics: const NeverScrollableScrollPhysics(),
+      children: [
+        const Row(
+          children: [
+            SkeletonBox(width: 56, height: 30),
+            SizedBox(width: 10),
+            SkeletonBox(width: 110, height: 14),
+          ],
+        ),
+        const SizedBox(height: 14),
+        const SkeletonBox(height: 8, radius: 4),
+        const SizedBox(height: 24),
+        for (var i = 0; i < 4; i++)
           Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: _buildBoardColumn(
-              status,
-              jobs.where((j) => j.status == status).toList(),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: TracklyColors.surface1,
+                borderRadius: BorderRadius.circular(TracklyTheme.cardRadius),
+                border: Border.all(color: TracklyColors.line),
+              ),
+              child: const Row(
+                children: [
+                  SkeletonBox(width: 46, height: 46, radius: 14),
+                  SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SkeletonBox(width: 140, height: 14),
+                        SizedBox(height: 8),
+                        SkeletonBox(width: 90, height: 12),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
       ],
     );
   }
 
-  Widget _buildBoardColumn(JobStatus status, List<JobApplication> jobs) {
-    final color = _statusColor(status);
-    return Container(
-      width: 270,
-      decoration: BoxDecoration(
-        color: TracklyColors.boardColumn,
-        borderRadius: BorderRadius.circular(TracklyTheme.cardRadius),
-        border: Border.all(color: TracklyColors.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration:
-                      BoxDecoration(color: color, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  status.label,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${jobs.length}',
-                  style: const TextStyle(
-                    fontFamily: TracklyTheme.fontMono,
-                    fontSize: 12,
-                    color: TracklyColors.text3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
-              itemCount: jobs.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (_, i) {
-                final job = jobs[i];
-                return GlassSurface(
-                  borderRadius: 18,
-                  padding: const EdgeInsets.all(12),
-                  onTap: () => _openJobDetails(job),
-                  onLongPress: () => _showJobActionPopup(job),
-                  child: Row(
-                    children: [
-                      CompanyLogoAvatar(
-                        company: job.company,
-                        domain: job.companyDomain,
-                        accentColor: color,
-                        size: 34,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              job.company,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: TracklyColors.text,
-                              ),
-                            ),
-                            Text(
-                              job.role,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: TracklyColors.text2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------ empty states
-
-  Widget _buildEmptyState(TracklyController ctrl, bool hasJobsUnfiltered) {
-    if (hasJobsUnfiltered) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.filter_list_off_rounded,
-                size: 40,
-                color: TracklyColors.text3,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                _priorityOnly
-                    ? 'No priority jobs yet. Long-press any job to mark it Priority.'
-                    : 'No jobs match your current filter or search.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  height: 1.4,
-                  color: TracklyColors.text2,
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextButton(
-                onPressed: () {
-                  _searchController.clear();
-                  setState(() {
-                    _priorityOnly = false;
-                    _selectedFilter = null;
-                    _searchQuery = '';
-                  });
-                },
-                child: const Text('Clear Filters'),
-              ),
-            ],
-          ),
-        ),
+  Widget _buildEmptyState(TracklyController ctrl) {
+    final Widget action;
+    if (ctrl.user == null) {
+      action = NocturneButton(
+        label: ctrl.hasAppOAuthConfigured ? 'Sign in with Google' : 'Connect Google',
+        icon: Icons.login_rounded,
+        loading: ctrl.isSigningIn,
+        onPressed: ctrl.isSigningIn
+            ? null
+            : (ctrl.hasAppOAuthConfigured
+                ? ctrl.signInWithGoogle
+                : _openSettingsDirect),
+      );
+    } else {
+      action = NocturneButton(
+        label: 'Scan my emails',
+        icon: Icons.radar_rounded,
+        onPressed: ctrl.isScanning ? null : _handleScanEmails,
       );
     }
-
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: GlassSurface(
-            borderRadius: TracklyTheme.tileRadius,
-            padding: const EdgeInsets.fromLTRB(26, 28, 26, 26),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const TracklyLogoMark(size: 56),
-                const SizedBox(height: 18),
-                const Text(
-                  'Welcome to Trackly',
-                  style: TextStyle(
-                    fontFamily: TracklyTheme.fontDisplay,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.5,
-                    color: TracklyColors.text,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Connect your Google account to automatically find jobs you applied to '
-                  'and update statuses as replies arrive—synced automatically via Google Drive.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(height: 1.45, color: TracklyColors.text2),
-                ),
-                const SizedBox(height: 22),
-                if (ctrl.user == null)
-                  FilledButton.icon(
-                    onPressed: ctrl.isSigningIn
-                        ? null
-                        : (ctrl.hasAppOAuthConfigured
-                            ? ctrl.signInWithGoogle
-                            : _openSettings),
-                    icon: ctrl.isSigningIn
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.black,
-                            ),
-                          )
-                        : const Icon(Icons.login_rounded),
-                    label: Text(
-                      ctrl.hasAppOAuthConfigured
-                          ? 'Sign in with Google'
-                          : 'Connect Google',
-                    ),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: ctrl.isScanning ? null : _handleScanEmails,
-                    icon: const Icon(Icons.radar_rounded),
-                    label: const Text('Scan My Emails'),
-                  ),
-              ],
-            ),
-          ),
-        ),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(top: 40, bottom: 144),
+      child: NocturneEmptyState(
+        icon: Icons.mark_email_unread_outlined,
+        title: 'No applications yet',
+        body: 'Trackly finds jobs you applied to in Gmail and keeps their '
+            'status up to date, synced through Google Drive.',
+        action: action,
       ),
     );
   }
 }
 
-/// Radial quick menu: actions fan out on an arc above a centre anchor.
-/// Pops with the action key ('priority', 'edit', 'merge', 'details',
-/// 'delete') or null when dismissed.
-class _QuickMenu extends StatelessWidget {
-  final JobApplication job;
-  final bool canMerge;
+/// Soft white radial spotlight that follows the pointer on hover (desktop).
+class _HoverSpotlight extends StatefulWidget {
+  final Widget child;
 
-  const _QuickMenu({required this.job, required this.canMerge});
+  const _HoverSpotlight({required this.child});
+
+  @override
+  State<_HoverSpotlight> createState() => _HoverSpotlightState();
+}
+
+class _HoverSpotlightState extends State<_HoverSpotlight> {
+  Offset? _pos;
 
   @override
   Widget build(BuildContext context) {
-    final items = <_QuickItem>[
-      _QuickItem(
-        'priority',
-        job.isPriority ? 'Unprioritize' : 'Priority',
-        job.isPriority ? Icons.star_rounded : Icons.star_outline_rounded,
-        TracklyColors.test,
-      ),
-      const _QuickItem('edit', 'Edit', Icons.edit_outlined, TracklyColors.text),
-      if (canMerge)
-        const _QuickItem(
-            'merge', 'Merge', Icons.merge_type_rounded, TracklyColors.text),
-      const _QuickItem(
-          'details', 'Details', Icons.timeline_rounded, TracklyColors.text),
-      const _QuickItem(
-          'delete', 'Bin', Icons.delete_outline, TracklyColors.rejected),
-    ];
-
-    const radius = 132.0;
-    const startDeg = 185.0;
-    const endDeg = 355.0;
-
-    return Material(
-      type: MaterialType.transparency,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).pop(),
-            ),
-          ),
-          Center(
-            child: SizedBox(
-              width: radius * 2 + 120,
-              height: radius + 190,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Centre: the job this menu belongs to.
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CompanyLogoAvatar(
-                          company: job.company,
-                          domain: job.companyDomain,
-                          accentColor: TracklyColors.text,
-                          size: 64,
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          job.company,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: TracklyTheme.fontDisplay,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            color: TracklyColors.text,
-                          ),
-                        ),
-                        Text(
-                          job.role,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: TracklyColors.text2,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        StatusPill(status: job.status),
-                      ],
-                    ),
-                  ),
-                  for (var i = 0; i < items.length; i++)
-                    _arcItem(context, items[i], i, items.length, radius,
-                        startDeg, endDeg),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _arcItem(
-    BuildContext context,
-    _QuickItem item,
-    int i,
-    int n,
-    double radius,
-    double startDeg,
-    double endDeg,
-  ) {
-    final t = n == 1 ? 0.5 : i / (n - 1);
-    final deg = startDeg + (endDeg - startDeg) * t;
-    final rad = deg * math.pi / 180;
-    // Arc centre sits near the bottom middle of the box (just above the logo).
-    const boxHalfW = 132.0 + 60.0;
-    const anchorFromBottom = 120.0;
-    final boxH = radius + 190;
-    final cx = boxHalfW;
-    final cy = boxH - anchorFromBottom;
-    final x = cx + radius * math.cos(rad);
-    final y = cy + radius * math.sin(rad);
-    const size = 56.0;
-    return Positioned(
-      left: x - size / 2,
-      top: y - size / 2 - 14,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Semantics(
-            button: true,
-            label: item.label,
-            child: GestureDetector(
-              onTap: () => Navigator.of(context).pop(item.key),
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: TracklyColors.surface2,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: TracklyColors.line2),
-                ),
-                child: Icon(item.icon, color: item.color, size: 24),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.label,
-            style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: TracklyColors.text2,
-            ),
-          ),
-        ],
+    return MouseRegion(
+      onHover: (e) => setState(() => _pos = e.localPosition),
+      onExit: (_) => setState(() => _pos = null),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(TracklyTheme.cardRadius),
+        child: CustomPaint(
+          foregroundPainter: _SpotPainter(_pos),
+          child: widget.child,
+        ),
       ),
     );
   }
 }
 
-class _QuickItem {
-  final String key;
-  final String label;
-  final IconData icon;
-  final Color color;
+class _SpotPainter extends CustomPainter {
+  final Offset? pos;
 
-  const _QuickItem(this.key, this.label, this.icon, this.color);
+  const _SpotPainter(this.pos);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (pos == null) return;
+    final shader = RadialGradient(
+      colors: const [Color(0x1FFFFFFF), Color(0x00FFFFFF)],
+    ).createShader(Rect.fromCircle(center: pos!, radius: 220));
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpotPainter old) => old.pos != pos;
 }

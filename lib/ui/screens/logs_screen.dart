@@ -18,10 +18,26 @@ class LogsScreen extends StatefulWidget {
 class _LogsScreenState extends State<LogsScreen> {
   LogCategory? _selectedCategory;
 
+  Color _colorFor(AppLogEntry e) {
+    if (e.level == 'ERROR' || e.level == 'WARN') return TracklyColors.test;
+    switch (e.category) {
+      case LogCategory.oauth:
+        return TracklyColors.interview;
+      case LogCategory.drive:
+        return TracklyColors.applied;
+      case LogCategory.gmail:
+        return TracklyColors.rejected;
+      case LogCategory.ai:
+        return TracklyColors.success;
+      case LogCategory.ui:
+        return TracklyColors.test;
+      case LogCategory.app:
+        return TracklyColors.text2;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return AnimatedBuilder(
       animation: AppLogger.instance,
       builder: (context, _) {
@@ -32,7 +48,7 @@ class _LogsScreenState extends State<LogsScreen> {
 
         return TracklyBackdrop(
           child: Scaffold(
-            backgroundColor: Colors.transparent,
+            backgroundColor: Colors.black,
             appBar: FrostedAppBar(
               title: const Text('Diagnostic logs'),
               actions: [
@@ -47,12 +63,8 @@ class _LogsScreenState extends State<LogsScreen> {
                             ),
                           );
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content:
-                                    Text('Copied all Trackly logs to clipboard.'),
-                              ),
-                            );
+                            showNocturneToast(
+                                context, 'Copied all Trackly logs.');
                           }
                         },
                   icon: const Icon(Icons.copy_all_rounded),
@@ -62,6 +74,7 @@ class _LogsScreenState extends State<LogsScreen> {
                   onPressed: all.isEmpty ? null : AppLogger.instance.clear,
                   icon: const Icon(Icons.delete_sweep_outlined),
                 ),
+                const SizedBox(width: 4),
               ],
             ),
             body: Align(
@@ -70,94 +83,77 @@ class _LogsScreenState extends State<LogsScreen> {
                 constraints: const BoxConstraints(maxWidth: 860),
                 child: Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            NocturnePill(
-                              selected: _selectedCategory == null,
-                              label: 'All',
-                              count: all.length,
-                              onTap: () =>
-                                  setState(() => _selectedCategory = null),
-                            ),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                      child: Row(
+                        children: [
+                          NocturnePill(
+                            selected: _selectedCategory == null,
+                            label: 'All',
+                            count: all.length,
+                            onTap: () =>
+                                setState(() => _selectedCategory = null),
+                          ),
+                          for (final cat in LogCategory.values) ...[
                             const SizedBox(width: 8),
-                            ...LogCategory.values.map((cat) {
-                              final count =
-                                  all.where((e) => e.category == cat).length;
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: NocturnePill(
-                                  selected: _selectedCategory == cat,
-                                  label: cat.label,
-                                  count: count,
-                                  onTap: () => setState(() {
-                                    _selectedCategory =
-                                        _selectedCategory == cat ? null : cat;
-                                  }),
-                                ),
-                              );
-                            }),
+                            NocturnePill(
+                              selected: _selectedCategory == cat,
+                              label: cat.label,
+                              count:
+                                  all.where((e) => e.category == cat).length,
+                              onTap: () => setState(() {
+                                _selectedCategory =
+                                    _selectedCategory == cat ? null : cat;
+                              }),
+                            ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
                     Expanded(
                       child: filtered.isEmpty
-                          ? Center(
-                              child: GlassSurface(
-                                borderRadius: 20,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 24,
-                                  vertical: 20,
-                                ),
-                                child: const Text(
-                                  'No diagnostic logs captured yet.',
+                          ? const NocturneEmptyState(
+                              icon: Icons.receipt_long_rounded,
+                              title: 'No logs yet',
+                              body: 'Diagnostic logs appear here as Trackly runs.',
+                            )
+                          : Container(
+                              margin: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                              decoration: BoxDecoration(
+                                color: TracklyColors.logPanel,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(color: TracklyColors.line),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(24),
+                                child: ListView.builder(
+                                  padding: const EdgeInsets.all(16),
+                                  itemCount: filtered.length + 1,
+                                  itemBuilder: (_, index) {
+                                    if (index == filtered.length) {
+                                      return const Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _BlinkingCaret(),
+                                      );
+                                    }
+                                    final entry = filtered[index];
+                                    return Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 6),
+                                      child: SelectableText(
+                                        entry.formatLine(),
+                                        style: TextStyle(
+                                          fontFamily: TracklyTheme.fontMono,
+                                          fontSize: 12,
+                                          height: 1.45,
+                                          color: _colorFor(entry),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (_, index) {
-                                final entry = filtered[index];
-                                final isError = entry.level == 'ERROR';
-                                final isWarn = entry.level == 'WARN';
-                                final tint = isError
-                                    ? TracklyColors.rejected
-                                    : isWarn
-                                        ? TracklyColors.test
-                                        : null;
-                                final fg = isError
-                                    ? (isDark
-                                        ? TracklyColors.rejected
-                                        : TracklyColors.rejected)
-                                    : isWarn
-                                        ? (isDark
-                                            ? TracklyColors.test
-                                            : TracklyColors.test)
-                                        : Theme.of(context)
-                                            .colorScheme
-                                            .onSurface;
-                                return GlassSurface(
-                                  borderRadius: 12,
-                                  tintColor: tint,
-                                  padding: const EdgeInsets.all(12),
-                                  child: SelectableText(
-                                    entry.formatLine(),
-                                    style: TextStyle(
-                                      fontFamily: TracklyTheme.fontMono,
-                                      fontSize: 12,
-                                      height: 1.4,
-                                      color: fg,
-                                    ),
-                                  ),
-                                );
-                              },
                             ),
                     ),
                   ],
@@ -167,6 +163,45 @@ class _LogsScreenState extends State<LogsScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _BlinkingCaret extends StatefulWidget {
+  const _BlinkingCaret();
+
+  @override
+  State<_BlinkingCaret> createState() => _BlinkingCaretState();
+}
+
+class _BlinkingCaretState extends State<_BlinkingCaret>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TracklyMotion.off(context)) {
+      _c.value = 1;
+    } else {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _c,
+      child: Container(width: 8, height: 15, color: TracklyColors.success),
     );
   }
 }

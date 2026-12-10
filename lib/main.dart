@@ -7,6 +7,7 @@ import 'services/app_logger.dart';
 import 'state/trackly_controller.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/theme/trackly_theme.dart';
+import 'ui/widgets/nocturne_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -115,6 +116,19 @@ class _TracklyAppState extends State<TracklyApp> {
       darkTheme: TracklyTheme.dark(),
       // Design 2 "Nocturne" is dark-only for now.
       themeMode: ThemeMode.dark,
+      // In-app Calm mode reports reduced motion to the whole app.
+      builder: (context, child) => ValueListenableBuilder<bool>(
+        valueListenable: TracklyMotion.calm,
+        builder: (context, calm, _) {
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              disableAnimations: mq.disableAnimations || calm,
+            ),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
+      ),
       home: HomeScreen(controller: _controller),
     );
   }
