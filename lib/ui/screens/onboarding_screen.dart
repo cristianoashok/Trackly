@@ -259,6 +259,35 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Widget _stepDate() {
+    final ctrl = widget.controller;
+    // Returning user: Drive sync already restored their tracker, so there is
+    // no start date to pick. Show what came back and go straight in.
+    if (ctrl.data.scanStartDate != null) {
+      final n = ctrl.data.jobs.length;
+      return Column(
+        children: [
+          const Spacer(),
+          const TracklyLogoMark(size: 72),
+          const SizedBox(height: 24),
+          const NocturneHeading('Welcome back'),
+          const SizedBox(height: 8),
+          Text(
+            n == 0
+                ? 'Your tracker was restored from Google Drive.'
+                : 'We restored $n ${n == 1 ? 'application' : 'applications'} from your Google Drive.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(height: 1.45, color: TracklyColors.text2),
+          ),
+          const Spacer(),
+          NocturneButton(
+            label: 'Go to my jobs',
+            icon: Icons.arrow_forward_rounded,
+            expand: true,
+            onPressed: widget.onSkip,
+          ),
+        ],
+      );
+    }
     return ListView(
       children: [
         const SizedBox(height: 8),

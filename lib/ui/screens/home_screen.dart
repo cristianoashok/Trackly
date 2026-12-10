@@ -60,7 +60,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _wasScanning = false;
   ScanProgress? _lastProgress;
   (int, int)? _finish;
-  bool _onboardingSkipped = false;
+  // Decided once at startup; stays on until the user finishes or skips it,
+  // even when sign-in restores jobs from Drive midway.
+  bool? _onboarding;
 
   @override
   void initState() {
@@ -126,6 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     setState(() {
+      _onboarding = false;
       _userScan = true;
       _scanExpanded = true;
     });
@@ -243,16 +246,14 @@ class _HomeScreenState extends State<HomeScreen> {
         final ctrl = widget.controller;
         final allJobs = ctrl.data.jobs;
 
-        if (ctrl.isInitialized &&
-            allJobs.isEmpty &&
-            ctrl.data.scanStartDate == null &&
-            !_onboardingSkipped &&
-            !ctrl.isScanning &&
-            _finish == null) {
+        if (ctrl.isInitialized && _onboarding == null) {
+          _onboarding = allJobs.isEmpty && ctrl.data.scanStartDate == null;
+        }
+        if (_onboarding == true && !ctrl.isScanning && _finish == null) {
           return OnboardingScreen(
             controller: ctrl,
             onStartScan: _startFromOnboarding,
-            onSkip: () => setState(() => _onboardingSkipped = true),
+            onSkip: () => setState(() => _onboarding = false),
             onOpenSettings: _openSettingsDirect,
           );
         }
