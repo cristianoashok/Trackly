@@ -221,7 +221,7 @@ class InsightsScreen extends StatelessWidget {
           const NocturneHeading('Funnel'),
           const SizedBox(height: 18),
           SizedBox(
-            height: maxH + 44,
+            height: maxH + 64,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
