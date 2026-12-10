@@ -59,7 +59,7 @@ object TracklyNotificationHelper {
         val pendingIntent = PendingIntent.getActivity(context, 0, launchIntent, pendingFlags)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_trackly)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

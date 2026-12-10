@@ -167,7 +167,9 @@ class _NocturneTappableState extends State<NocturneTappable> {
 
 // ================================================================== brand
 
-/// Trackly logomark: white rounded square, black "T" with a tracked dot.
+/// Trackly logomark ("Keycap Cut"): a bold serif Z on a rounded key with a
+/// solid edge behind it, split by one cut from top right to bottom left.
+/// Drawn white on the app's black background.
 class TracklyLogoMark extends StatelessWidget {
   final double size;
 
@@ -190,27 +192,68 @@ class TracklyLogoMark extends StatelessWidget {
 class _LogoPainter extends CustomPainter {
   const _LogoPainter();
 
+  // Z outline in the mark's 200-unit design space (see assets/brand).
+  static const List<Offset> _z = [
+    Offset(24, 20), Offset(78, 20), Offset(78, 30), Offset(42, 72),
+    Offset(70, 72), Offset(72, 62), Offset(80, 62), Offset(80, 82),
+    Offset(22, 82), Offset(22, 72), Offset(58, 30), Offset(32, 30),
+    Offset(30, 40), Offset(22, 40),
+  ];
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 40, size.height / 40);
+    // The mark spans roughly 23..175 of its 200-unit box; fit that span.
+    final s = size.shortestSide / 152;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(s, s);
+    canvas.translate(-23, -23);
+
     final white = Paint()..color = Colors.white;
-    final black = Paint()..color = Colors.black;
+    final bg = Paint()..color = TracklyColors.bg;
+
+    // Solid edge behind the key.
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-          const Rect.fromLTWH(0, 0, 40, 40), const Radius.circular(12)),
+          const Rect.fromLTWH(40, 40, 130, 130), const Radius.circular(30)),
       white,
     );
+    // Key face with a white outline.
+    final face = RRect.fromRectAndRadius(
+        const Rect.fromLTWH(28, 28, 130, 130), const Radius.circular(30));
+    canvas.drawRRect(face, bg);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-          const Rect.fromLTWH(9, 10, 22, 6), const Radius.circular(3)),
-      black,
+      face,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 9,
     );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-          const Rect.fromLTWH(17, 10, 6, 14), const Radius.circular(3)),
-      black,
+    // The Z.
+    final z = Path()
+      ..addPolygon(
+        [for (final p in _z) Offset(42 + p.dx * 1.02, 42 + p.dy * 1.02)],
+        true,
+      );
+    canvas.drawPath(z, white);
+    canvas.drawPath(
+      z,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
     );
-    canvas.drawCircle(const Offset(20, 30), 3, black);
+    // The cut.
+    canvas.drawLine(
+      const Offset(186, 14),
+      const Offset(14, 186),
+      bg
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
   }
 
   @override

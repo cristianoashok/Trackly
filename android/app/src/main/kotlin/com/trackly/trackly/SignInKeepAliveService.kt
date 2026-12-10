@@ -44,7 +44,7 @@ class SignInKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_stat_trackly)
             .setContentTitle("Signing in to Google")
             .setContentText("Finish in the browser, then return to Trackly.")
             .setOngoing(true)
