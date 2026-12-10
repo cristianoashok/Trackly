@@ -47,7 +47,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   JobStatus? _selectedFilter;
   bool _priorityOnly = false;
-  bool _boardView = false;
   JobSortOption _sortOption = JobSortOption.latestUpdate;
   String _searchQuery = '';
   final _searchController = TextEditingController();
@@ -60,6 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _wasScanning = false;
   ScanProgress? _lastProgress;
   (int, int)? _finish;
+  String? _finishDetail;
+  String? _lastStatus;
   // Decided once at startup; stays on until the user finishes or skips it,
   // even when sign-in restores jobs from Drive midway.
   bool? _onboarding;
@@ -68,11 +69,17 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
+    TracklyPrefs.boardView.addListener(_onPrefsChanged);
+  }
+
+  void _onPrefsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    TracklyPrefs.boardView.removeListener(_onPrefsChanged);
     _searchController.dispose();
     _nextUpController.dispose();
     super.dispose();
@@ -84,12 +91,34 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_wasScanning && !ctrl.isScanning && mounted) {
       final p = _lastProgress;
       setState(() {
-        if (_userScan) _finish = (p?.jobsAdded ?? 0, p?.jobsUpdated ?? 0);
+        if (_userScan) {
+          _finish = (p?.jobsAdded ?? 0, p?.jobsUpdated ?? 0);
+          _finishDetail = ctrl.statusMessage;
+        }
         _userScan = false;
         _scanExpanded = false;
       });
     }
     _wasScanning = ctrl.isScanning;
+
+    // Status messages no longer sit as a banner on the Jobs screen: after a
+    // scan they appear on the "Scan complete" screen, otherwise as a toast.
+    final msg = ctrl.statusMessage;
+    if (msg != null && msg != _lastStatus && mounted) {
+      _lastStatus = msg;
+      final shownOnFinish = _finish != null && _finishDetail == msg;
+      Future.microtask(() {
+        if (!mounted) return;
+        if (!shownOnFinish && ModalRoute.of(context)?.isCurrent == true) {
+          showNocturneToast(context, msg);
+        }
+        if (ctrl.statusMessage == msg && ctrl.errorMessage == null) {
+          ctrl.clearMessages();
+        }
+      });
+    } else if (msg == null) {
+      _lastStatus = null;
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -215,6 +244,104 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  static const _sortMeta = <JobSortOption, (IconData, String)>{
+    JobSortOption.latestUpdate: (Icons.update_rounded, 'Most recent activity first'),
+    JobSortOption.priorityFirst: (Icons.star_outline_rounded, 'Starred jobs on top'),
+    JobSortOption.activeFirst: (Icons.bolt_rounded, 'Offers, interviews and tests first'),
+    JobSortOption.dateApplied: (Icons.event_rounded, 'Newest applications first'),
+    JobSortOption.companyAZ: (Icons.sort_by_alpha_rounded, 'Alphabetical by company'),
+  };
+
+  Future<void> _openSortSheet() async {
+    final chosen = await showFrostedModalSheet<JobSortOption>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: TracklyColors.line2,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const NocturneHeading('Sort by'),
+              const SizedBox(height: 12),
+              for (final opt in JobSortOption.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: NocturneTappable(
+                    onTap: () => Navigator.of(ctx).pop(opt),
+                    selected: opt == _sortOption,
+                    semanticLabel: opt.label,
+                    pressedScale: 0.98,
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: opt == _sortOption
+                            ? TracklyColors.surface2
+                            : TracklyColors.surface1,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: opt == _sortOption
+                              ? const Color(0x99FFFFFF)
+                              : TracklyColors.line,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(_sortMeta[opt]!.$1,
+                              size: 20,
+                              color: opt == _sortOption
+                                  ? TracklyColors.text
+                                  : TracklyColors.text2),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  opt.label,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: TracklyColors.text,
+                                  ),
+                                ),
+                                Text(
+                                  _sortMeta[opt]!.$2,
+                                  style: const TextStyle(
+                                      fontSize: 12, color: TracklyColors.text3),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (opt == _sortOption)
+                            const Icon(Icons.check_rounded,
+                                size: 20, color: Colors.white),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen != null && mounted) setState(() => _sortOption = chosen);
+  }
+
   void _setStatusFilter(JobStatus status) {
     setState(() {
       _priorityOnly = false;
@@ -321,12 +448,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                     isError: true,
                                     onDismiss: ctrl.clearMessages,
                                   ),
-                                if (ctrl.statusMessage != null)
-                                  _buildAlertBanner(
-                                    message: ctrl.statusMessage!,
-                                    isError: false,
-                                    onDismiss: ctrl.clearMessages,
-                                  ),
                               ],
                             ),
                           ),
@@ -372,7 +493,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ScanFinishScreen(
                   added: _finish!.$1,
                   updated: _finish!.$2,
-                  onDone: () => setState(() => _finish = null),
+                  detail: _finishDetail,
+                  onDone: () => setState(() {
+                    _finish = null;
+                    _finishDetail = null;
+                  }),
                 ),
               ),
           ],
@@ -392,7 +517,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _buildSearchAndFilters(allJobs),
     ];
 
-    if (_boardView && filteredJobs.isNotEmpty) {
+    if (TracklyPrefs.boardView.value && filteredJobs.isNotEmpty) {
       return CustomScrollView(
         slivers: [
           SliverList(delegate: SliverChildListDelegate(header)),
@@ -483,14 +608,6 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           const TracklyLogoMark(size: 38),
           const Spacer(),
-          NocturneIconButton(
-            icon: _boardView
-                ? Icons.view_agenda_outlined
-                : Icons.view_column_outlined,
-            tooltip: _boardView ? 'Switch to list view' : 'Switch to board view',
-            onPressed: () => setState(() => _boardView = !_boardView),
-          ),
-          const SizedBox(width: 10),
           if (ctrl.isScanning)
             NocturneIconButton(
               icon: Icons.refresh_rounded,
@@ -674,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           else
             SizedBox(
-              height: 178,
+              height: 86,
               child: PageView.builder(
                 controller: _nextUpController,
                 padEnds: false,
@@ -716,101 +833,73 @@ class _HomeScreenState extends State<HomeScreen> {
     final label = (job.nextDeadlineLabel ?? '').trim();
     final color = statusColor(job.status);
     return GlassSurface(
-      borderRadius: TracklyTheme.cardRadius,
-      padding: const EdgeInsets.all(16),
+      borderRadius: 20,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       onTap: () => _openJobDetails(job),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
+          CompanyLogoAvatar(
+            company: job.company,
+            domain: job.companyDomain,
+            accentColor: color,
+            size: 40,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
                   label.isEmpty ? job.status.label : label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                     color: color,
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                DateFormat('EEE, MMM d · h:mm a').format(when),
-                style: const TextStyle(fontSize: 12, color: TracklyColors.text3),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              CompanyLogoAvatar(
-                company: job.company,
-                domain: job.companyDomain,
-                accentColor: color,
-                size: 44,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      job.company,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: TracklyTheme.fontDisplay,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w600,
-                        color: TracklyColors.text,
-                      ),
-                    ),
-                    Text(
-                      job.role,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 13, color: TracklyColors.text2),
-                    ),
-                  ],
+                Text(
+                  job.company,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
-              ),
-            ],
+                Text(
+                  DateFormat('EEE, MMM d · h:mm a').format(when),
+                  maxLines: 1,
+                  style: kMono.copyWith(fontSize: 11),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          const SizedBox(width: 10),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Expanded(
-                child: Semantics(
-                  label: countdownSemantics(when),
-                  excludeSemantics: true,
-                  child: Text(
-                    formatCountdown(when),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: kMono.copyWith(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                      color: TracklyColors.text,
-                    ),
+              Semantics(
+                label: countdownSemantics(when),
+                excludeSemantics: true,
+                child: Text(
+                  formatCountdown(when),
+                  style: kMono.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(height: 6),
               NocturneButton(
                 label: 'Open',
-                height: 40,
+                height: 32,
                 onPressed: () => _openJobDetails(job),
               ),
             ],
@@ -913,48 +1002,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                PopupMenuButton<JobSortOption>(
+                NocturneIconButton(
+                  icon: Icons.swap_vert_rounded,
                   tooltip: 'Sort jobs (${_sortOption.label})',
-                  initialValue: _sortOption,
-                  onSelected: (opt) => setState(() => _sortOption = opt),
-                  itemBuilder: (_) => JobSortOption.values
-                      .map(
-                        (opt) => CheckedPopupMenuItem<JobSortOption>(
-                          value: opt,
-                          checked: _sortOption == opt,
-                          child: Text(opt.label),
-                        ),
-                      )
-                      .toList(),
-                  child: Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: TracklyColors.surface2,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: TracklyColors.line),
-                    ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        const Icon(Icons.sort_rounded,
-                            size: 20, color: TracklyColors.text),
-                        if (_sortOption != JobSortOption.latestUpdate)
-                          Positioned(
-                            top: 9,
-                            right: 9,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                  showDot: _sortOption != JobSortOption.latestUpdate,
+                  onPressed: _openSortSheet,
                 ),
               ],
             ),
@@ -1010,10 +1062,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final accent = statusColor(job.status);
     final isNew = DateTime.now().difference(job.appliedDate).inHours < 24;
 
-    return GlassEntrance(
-      key: ValueKey('job_${job.id}'),
-      index: index,
-      child: Opacity(
+    final row = Opacity(
         opacity: job.status == JobStatus.rejected ? 0.7 : 1,
         child: _HoverSpotlight(
           child: GlassSurface(
@@ -1102,7 +1151,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-      ),
+      );
+    if (index >= 8 || TracklyMotion.off(context)) {
+      return KeyedSubtree(key: ValueKey('job_${job.id}'), child: row);
+    }
+    return GlassEntrance(
+      key: ValueKey('job_${job.id}'),
+      index: index,
+      child: row,
     );
   }
 

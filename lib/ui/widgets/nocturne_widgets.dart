@@ -22,6 +22,13 @@ class TracklyMotion {
       off(context) ? Duration.zero : full;
 }
 
+/// Session-wide UI preferences set from Settings.
+class TracklyPrefs {
+  TracklyPrefs._();
+  /// Jobs screen layout: false = list, true = board.
+  static final ValueNotifier<bool> boardView = ValueNotifier<bool>(false);
+}
+
 Color statusColor(JobStatus s) {
   switch (s) {
     case JobStatus.applied:

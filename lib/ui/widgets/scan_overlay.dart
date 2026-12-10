@@ -398,6 +398,7 @@ class ScanMiniPill extends StatelessWidget {
 class ScanFinishScreen extends StatefulWidget {
   final int added;
   final int updated;
+  final String? detail;
   final VoidCallback onDone;
 
   const ScanFinishScreen({
@@ -405,6 +406,7 @@ class ScanFinishScreen extends StatefulWidget {
     required this.added,
     required this.updated,
     required this.onDone,
+    this.detail,
   });
 
   @override
@@ -489,6 +491,21 @@ class _ScanFinishScreenState extends State<ScanFinishScreen>
                   '${widget.added} added · ${widget.updated} updated',
                   style: kMono.copyWith(fontSize: 14, color: TracklyColors.text2),
                 ),
+                if ((widget.detail ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 40),
+                    child: Text(
+                      widget.detail!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.45,
+                        color: TracklyColors.text3,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 26),
                 NocturneButton(label: 'Done', onPressed: widget.onDone),
               ],

@@ -121,11 +121,32 @@ class _TracklyAppState extends State<TracklyApp> {
         valueListenable: TracklyMotion.calm,
         builder: (context, calm, _) {
           final mq = MediaQuery.of(context);
-          return MediaQuery(
+          // Auto-fit: the layout is designed for a 420-wide screen. Narrower
+          // phones get the whole UI scaled down evenly (never up), so every
+          // phone shows the same proportions without anything looking oversized.
+          final w = mq.size.width;
+          final scale = w <= 0 ? 1.0 : (w / 420).clamp(0.78, 1.0).toDouble();
+          final inner = MediaQuery(
             data: mq.copyWith(
               disableAnimations: mq.disableAnimations || calm,
+              size: mq.size / scale,
+              padding: mq.padding / scale,
+              viewPadding: mq.viewPadding / scale,
+              viewInsets: mq.viewInsets / scale,
+              systemGestureInsets: mq.systemGestureInsets / scale,
+              devicePixelRatio: mq.devicePixelRatio * scale,
             ),
             child: child ?? const SizedBox.shrink(),
+          );
+          if (scale >= 1.0) return inner;
+          return FittedBox(
+            fit: BoxFit.fill,
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: mq.size.width / scale,
+              height: mq.size.height / scale,
+              child: inner,
+            ),
           );
         },
       ),
