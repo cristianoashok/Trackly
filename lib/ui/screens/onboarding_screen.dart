@@ -32,6 +32,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   DateTime _date = StartDateCards.daysAgo(30);
   final _keyController = TextEditingController();
   bool _obscure = true;
+  bool _changeDate = false;
   late final AnimationController _words = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1400),
@@ -262,7 +263,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final ctrl = widget.controller;
     // Returning user: Drive sync already restored their tracker, so there is
     // no start date to pick. Show what came back and go straight in.
-    if (ctrl.data.scanStartDate != null) {
+    if (ctrl.data.scanStartDate != null && !_changeDate) {
       final n = ctrl.data.jobs.length;
       return Column(
         children: [
@@ -284,6 +285,42 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             icon: Icons.arrow_forward_rounded,
             expand: true,
             onPressed: widget.onSkip,
+          ),
+          const SizedBox(height: 6),
+          TextButton(
+            onPressed: () => setState(() {
+              _date = ctrl.data.scanStartDate!;
+              _changeDate = true;
+            }),
+            child: const Text('Use a different start date'),
+          ),
+        ],
+      );
+    }
+    if (ctrl.data.scanStartDate != null && _changeDate) {
+      return ListView(
+        children: [
+          const SizedBox(height: 8),
+          const NocturneHeading('When did you start applying?'),
+          const SizedBox(height: 6),
+          const Text(
+            'Your saved jobs stay. Trackly will use this date for future scans.',
+            style: TextStyle(height: 1.45, color: TracklyColors.text2),
+          ),
+          const SizedBox(height: 20),
+          StartDateCards(
+            selected: _date,
+            onChanged: (d) => setState(() => _date = d),
+          ),
+          const SizedBox(height: 24),
+          NocturneButton(
+            label: 'Save and go to my jobs',
+            icon: Icons.check_rounded,
+            expand: true,
+            onPressed: () async {
+              await ctrl.setScanStartDate(_date);
+              widget.onSkip();
+            },
           ),
         ],
       );

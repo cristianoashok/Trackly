@@ -190,7 +190,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                                   ),
                                                   Text(
                                                     job.role,
-                                                    maxLines: 1,
+                                                    maxLines: 2,
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                     style: const TextStyle(

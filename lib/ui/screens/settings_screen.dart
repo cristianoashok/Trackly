@@ -468,7 +468,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     Text(
                       providerModelLine(p),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 12, color: TracklyColors.text2),

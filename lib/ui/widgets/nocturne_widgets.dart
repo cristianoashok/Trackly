@@ -833,7 +833,13 @@ class NocturneSegmented extends StatelessWidget {
                                   ? Colors.black
                                   : TracklyColors.text2,
                             ),
-                            child: Text(labels[i], maxLines: 1),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(labels[i], maxLines: 1),
+                              ),
+                            ),
                           ),
                         ),
                       ),

@@ -426,98 +426,69 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
             ),
           );
         }
-        final extras = <(String, String)>[
-          if (profile.founded != null) ('Founded', profile.founded!),
-          if (profile.employees != null) ('Size', '${profile.employees!} staff'),
-          if (profile.sharePrice != null) ('Share price', profile.sharePrice!),
-          if (profile.revenue != null) ('Revenue', profile.revenue!),
-          if (profile.netIncome != null) ('Last profit', profile.netIncome!),
+        final facts = <(String, String)>[
+          if ((profile.industry ?? '').isNotEmpty) ('Industry', profile.industry!),
+          if ((profile.headquarters ?? '').isNotEmpty) ('HQ', profile.headquarters!),
+          if ((profile.founded ?? '').isNotEmpty) ('Founded', profile.founded!),
+          if ((profile.employees ?? '').isNotEmpty)
+            ('Size', '${profile.employees!} staff'),
+          if ((profile.ticker ?? '').isNotEmpty && profile.sharePrice == null)
+            ('Ticker', profile.ticker!),
+          if ((profile.sharePrice ?? '').isNotEmpty)
+            ('Share price', profile.sharePrice!),
+          if ((profile.revenue ?? '').isNotEmpty) ('Revenue', profile.revenue!),
+          if ((profile.netIncome ?? '').isNotEmpty)
+            ('Last profit', profile.netIncome!),
         ];
+        final showSummary = profile.simpleDescription.trim().isNotEmpty &&
+            profile.simpleDescription.trim().toLowerCase() !=
+                (profile.industry ?? '').trim().toLowerCase();
         return _card(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _ExpandableSummary(
-                text: profile.simpleDescription,
-                sourceUrl: profile.sourceUrl,
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(child: _infoBox('Industry', profile.industry)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _infoBox('HQ', profile.headquarters)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _infoBox('Ticker', profile.ticker)),
-                ],
-              ),
-              if (extras.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [for (final e in extras) _fact(e.$1, e.$2)],
+              if (showSummary)
+                _ExpandableSummary(
+                  text: profile.simpleDescription,
+                  sourceUrl: profile.sourceUrl,
+                ),
+              if (showSummary && facts.isNotEmpty) const SizedBox(height: 8),
+              // Label / value rows: values wrap onto more lines at word
+              // boundaries, so nothing is cut off or split mid-word.
+              for (var i = 0; i < facts.length; i++) ...[
+                if (i > 0)
+                  const Divider(height: 1, color: TracklyColors.line),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 96,
+                        child: Text(
+                          facts[i].$1,
+                          style: const TextStyle(
+                              fontSize: 13, color: TracklyColors.text3),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          facts[i].$2,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: TracklyColors.text,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ],
           ),
         );
       },
-    );
-  }
-
-  Widget _infoBox(String label, String? value) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: TracklyColors.surface2,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: TracklyColors.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: const TextStyle(fontSize: 11, color: TracklyColors.text3)),
-          const SizedBox(height: 3),
-          Text(
-            (value ?? '').isEmpty ? '—' : value!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: TracklyColors.text,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _fact(String label, String value) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: TracklyColors.surface2,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: TracklyColors.line),
-      ),
-      child: Text.rich(
-        TextSpan(
-          style: const TextStyle(fontSize: 12, color: TracklyColors.text),
-          children: [
-            TextSpan(
-              text: '$label  ',
-              style: const TextStyle(color: TracklyColors.text3),
-            ),
-            TextSpan(
-              text: value,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

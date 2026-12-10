@@ -107,6 +107,37 @@ class CompanyInfoService {
       }
     }
 
+    // 2b. Wikidata knows the exact English Wikipedia article for the company
+    // (e.g. ROCKWOOL Group -> "Rockwool"), so use it when search missed.
+    if (description.isEmpty && wikibaseId != null) {
+      try {
+        final title = await _enwikiTitleFor(wikibaseId);
+        if (title != null) {
+          final summaryUri = Uri.https(
+            'en.wikipedia.org',
+            '/api/rest_v1/page/summary/${Uri.encodeComponent(title)}',
+          );
+          final summaryResp = await _client
+              .get(summaryUri, headers: _headers)
+              .timeout(const Duration(seconds: 6));
+          if (summaryResp.statusCode == 200) {
+            final decoded =
+                jsonDecode(summaryResp.body) as Map<String, dynamic>;
+            final extract = (decoded['extract'] as String? ?? '').trim();
+            if (extract.isNotEmpty) {
+              description = _simplifySummary(extract);
+              final d = (decoded['description'] as String? ?? '').trim();
+              if (d.isNotEmpty) shortWikiDesc ??= d;
+              final contentUrls =
+                  decoded['content_urls'] as Map<String, dynamic>?;
+              final desktop = contentUrls?['desktop'] as Map<String, dynamic>?;
+              wikiSummaryUrl = desktop?['page'] as String?;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     String? industry;
     String? headquarters;
     String? founded;
@@ -179,6 +210,28 @@ class CompanyInfoService {
     );
     _memoryCache[cacheKey] = profile;
     return profile;
+  }
+
+  /// English Wikipedia article title linked from a Wikidata item.
+  Future<String?> _enwikiTitleFor(String qid) async {
+    final uri = Uri.https('www.wikidata.org', '/w/api.php', {
+      'action': 'wbgetentities',
+      'ids': qid,
+      'props': 'sitelinks',
+      'sitefilter': 'enwiki',
+      'format': 'json',
+    });
+    final resp = await _client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 6));
+    if (resp.statusCode != 200) return null;
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final entities = decoded['entities'] as Map<String, dynamic>?;
+    final entity = entities?[qid] as Map<String, dynamic>?;
+    final sitelinks = entity?['sitelinks'] as Map<String, dynamic>?;
+    final enwiki = sitelinks?['enwiki'] as Map<String, dynamic>?;
+    final title = (enwiki?['title'] as String? ?? '').trim();
+    return title.isEmpty ? null : title;
   }
 
   /// "ROCKWOOL Group" -> ["ROCKWOOL Group", "ROCKWOOL"]; strips legal and

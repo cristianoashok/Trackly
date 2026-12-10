@@ -63,6 +63,8 @@ class _HomeScreenState extends State<HomeScreen> {
   // Decided once at startup; stays on until the user finishes or skips it,
   // even when sign-in restores jobs from Drive midway.
   bool? _onboarding;
+  bool _dockUpdatePending = false;
+  bool _wantDockHidden = false;
 
   @override
   void initState() {
@@ -369,18 +371,23 @@ class _HomeScreenState extends State<HomeScreen> {
         final allJobs = ctrl.data.jobs;
 
         if (ctrl.isInitialized && _onboarding == null) {
-          _onboarding = allJobs.isEmpty && ctrl.data.scanStartDate == null;
+          _onboarding = ctrl.user == null &&
+              allJobs.isEmpty &&
+              ctrl.data.scanStartDate == null;
         }
         final hideDock = (_onboarding == true &&
                 !ctrl.isScanning &&
                 _finish == null) ||
             (ctrl.isScanning && _scanExpanded) ||
             _finish != null;
-        if (TracklyPrefs.dockHidden.value != hideDock) {
+        if (TracklyPrefs.dockHidden.value != hideDock && !_dockUpdatePending) {
+          _dockUpdatePending = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            TracklyPrefs.dockHidden.value = hideDock;
+            _dockUpdatePending = false;
+            if (mounted) TracklyPrefs.dockHidden.value = _wantDockHidden;
           });
         }
+        _wantDockHidden = hideDock;
         if (_onboarding == true && !ctrl.isScanning && _finish == null) {
           return OnboardingScreen(
             controller: ctrl,
@@ -1129,7 +1136,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(height: 3),
                       Text(
                         job.role,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             fontSize: 13.5, color: TracklyColors.text2),
@@ -1276,7 +1283,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     Text(
                                       job.role,
-                                      maxLines: 1,
+                                      maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 12,

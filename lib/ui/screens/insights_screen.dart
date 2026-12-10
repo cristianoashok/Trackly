@@ -248,7 +248,8 @@ class InsightsScreen extends StatelessWidget {
                                         ),
                                       ),
                                       const SizedBox(height: 6),
-                                      TweenAnimationBuilder<double>(
+                                      Flexible(
+                                        child: TweenAnimationBuilder<double>(
                                         tween: Tween<double>(begin: 0, end: target),
                                         duration: TracklyMotion.d(context,
                                             const Duration(milliseconds: 1100)),
@@ -265,18 +266,22 @@ class InsightsScreen extends StatelessWidget {
                                           ),
                                         ),
                                       ),
+                                      ),
                                     ],
                                   );
                                 },
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Text(
-                              st.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 12, color: TracklyColors.text2),
+                            // Whole word always visible: shrinks to fit.
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                st.label,
+                                maxLines: 1,
+                                style: const TextStyle(
+                                    fontSize: 12, color: TracklyColors.text2),
+                              ),
                             ),
                           ],
                         ),
@@ -310,7 +315,6 @@ class InsightsScreen extends StatelessWidget {
           const NocturneHeading('Next 10 days'),
           const SizedBox(height: 18),
           SizedBox(
-            height: 64,
             child: Stack(
               children: [
                 const Positioned(
@@ -430,7 +434,7 @@ class InsightsScreen extends StatelessWidget {
                   ),
                   Text(
                     label,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12.5,
