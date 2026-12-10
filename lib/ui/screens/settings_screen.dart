@@ -195,12 +195,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Text(
         title.toUpperCase(),
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              letterSpacing: 1.1,
-              fontWeight: FontWeight.w700,
-              color: isDark
-                  ? TracklyColors.text3
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
+        style: const TextStyle(
+              fontFamily: TracklyTheme.fontMono,
+              fontSize: 11.5,
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.w500,
+              color: TracklyColors.text3,
             ),
       ),
     );
@@ -263,8 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ctrl.activeApiKey.trim().isNotEmpty;
 
     return GlassSurface(
-      enableBlur: true,
-      borderRadius: 16,
+      borderRadius: 18,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Wrap(
         spacing: 10,
@@ -333,8 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassSurface(
-        enableBlur: true,
-        borderRadius: 16,
+        borderRadius: 18,
         tintColor: isError ? TracklyColors.rejected : TracklyColors.offer,
         borderColor: color.withValues(alpha: 0.30),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -370,7 +368,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -379,16 +377,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.account_circle_rounded,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Google Account (Gmail + Drive Sync)',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -419,7 +420,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           style: TextStyle(
                             fontSize: 13,
                             color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
+                                TracklyColors.text2,
                           ),
                         ),
                       ],
@@ -446,7 +447,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               'Sign in once to read job updates and auto-sync your tracker with Google Drive.',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: TracklyColors.text2,
                 height: 1.4,
               ),
             ),
@@ -466,7 +467,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               'Local build without bundled Sign-In. Build with secrets/dart_defines.json or load OAuth JSON once.',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: TracklyColors.text2,
                 height: 1.4,
               ),
             ),
@@ -491,7 +492,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -500,16 +501,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.auto_awesome_rounded,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'AI Email Reader',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -567,7 +571,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             selectedProvider.helperDescription,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: TracklyColors.text2,
                 ),
           ),
           AnimatedSize(
@@ -714,7 +718,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           decoration: InputDecoration(
             labelText: '${selectedProvider.displayName} API Key',
             hintText: selectedProvider.apiKeyHint,
-            border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               icon: Icon(
                 _obscureApiKey ? Icons.visibility : Icons.visibility_off,
@@ -778,7 +781,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -787,16 +790,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.schedule_rounded,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Auto-Scan Schedule',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -810,7 +816,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ? 'Every $currentMinutes min (plus Android background alerts every >=15m).'
                   : 'Off — runs only when you tap Scan.',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: TracklyColors.text2,
               ),
             ),
             value: ctrl.autoScanEnabled,
@@ -827,7 +833,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       const SizedBox(height: 10),
                       const Text(
-                        'Scan Interval (minutes)',
+                        'Scan interval',
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -841,23 +847,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ...presets.map((mins) {
                             final selected = currentMinutes == mins;
                             final label = mins >= 60 && mins % 60 == 0
-                                ? '${mins ~/ 60} hr ($mins min)'
+                                ? '${mins ~/ 60} h'
                                 : '$mins min';
-                            return ChoiceChip(
+                            return NocturnePill(
                               selected: selected,
-                              label: Text(label),
-                              onSelected: (_) =>
+                              label: label,
+                              onTap: () =>
                                   ctrl.setAutoScan(intervalMinutes: mins),
                             );
                           }),
-                          ActionChip(
-                            avatar: const Icon(Icons.edit_outlined, size: 16),
-                            label: Text(
-                              presets.contains(currentMinutes)
-                                  ? 'Custom'
-                                  : '$currentMinutes min (Custom)',
-                            ),
-                            onPressed: () async {
+                          NocturnePill(
+                            selected: !presets.contains(currentMinutes),
+                            label: presets.contains(currentMinutes)
+                                ? 'Custom'
+                                : 'Custom · $currentMinutes min',
+                            onTap: () async {
                               final mins = await showDialog<int>(
                                 context: context,
                                 builder: (_) => _CustomMinutesDialog(
@@ -890,7 +894,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final fingerprintCount = ctrl.data.fingerprints.length;
 
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -899,16 +903,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.fingerprint_rounded,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Rolling Scan Window & Fingerprints',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -987,7 +994,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildTrashBinCard(TracklyController ctrl) {
     final trashCount = ctrl.data.trashedJobs.length;
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -996,16 +1003,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.delete_outline_rounded,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Delete Bin (30-Day Recovery)',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -1016,7 +1026,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ? 'Empty • Deleted items stay recoverable for 30 days.'
                 : '$trashCount deleted ${trashCount == 1 ? 'job' : 'jobs'} waiting in the bin.',
             style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: TracklyColors.text2,
             ),
           ),
           const SizedBox(height: 12),
@@ -1042,7 +1052,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) {
         final count = AppLogger.instance.entries.length;
         return GlassSurface(
-          borderRadius: 20,
+          borderRadius: TracklyTheme.cardRadius,
           padding: const EdgeInsets.all(18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1051,16 +1061,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(
                     Icons.bug_report_outlined,
-                    size: 24,
-                    color: Theme.of(context).colorScheme.primary,
+                    size: 20,
+                    color: TracklyColors.text2,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Deep Diagnostic Logs',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                      style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                     ),
                   ),
                 ],
@@ -1069,7 +1082,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text(
                 'Masked in-app logs for OAuth, Drive, Gmail, and AI.',
                 style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: TracklyColors.text2,
                 ),
               ),
               SwitchListTile(
@@ -1136,7 +1149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     return GlassSurface(
-      borderRadius: 20,
+      borderRadius: TracklyTheme.cardRadius,
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1145,16 +1158,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(
                 Icons.privacy_tip_outlined,
-                size: 24,
-                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+                color: TracklyColors.text2,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Privacy, Permissions & Terms',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontDisplay,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
                 ),
               ),
             ],
@@ -1163,7 +1179,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             'Read-only Gmail access and private Drive backup (trackly_data.json) only.',
             style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: TracklyColors.text2,
             ),
           ),
           const SizedBox(height: 12),
@@ -1275,7 +1291,6 @@ class _ImportOAuthJsonDialogState extends State<_ImportOAuthJsonDialog> {
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   hintText: '{"installed":{"client_id":"..."}}',
-                  border: const OutlineInputBorder(),
                   errorText: _parseError,
                 ),
               ),
@@ -1339,13 +1354,12 @@ class _CustomMinutesDialogState extends State<_CustomMinutesDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Custom Auto-Scan Interval'),
+      title: const Text('Custom interval'),
       content: TextField(
         controller: _minutesController,
         keyboardType: TextInputType.number,
         decoration: InputDecoration(
           labelText: 'Minutes (5 to 1440)',
-          border: const OutlineInputBorder(),
           errorText: _errorText,
         ),
       ),

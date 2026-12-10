@@ -6,6 +6,7 @@ import '../../state/trackly_controller.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/status_pill.dart';
 import '../theme/trackly_theme.dart';
+import '../widgets/company_logo_avatar.dart';
 
 /// Displays deleted job applications kept for 30 days so users can recover
 /// individual items, permanently delete one item, or empty the entire Delete Bin.
@@ -79,7 +80,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete Forever'),
+            child: const Text('Delete forever'),
           ),
         ],
       ),
@@ -102,7 +103,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
           child: Scaffold(
             backgroundColor: Colors.transparent,
             appBar: FrostedAppBar(
-              title: Text('Delete Bin (${trashed.length})'),
+              title: Text('Delete bin (${trashed.length})'),
               actions: [
                 if (trashed.isNotEmpty)
                   TextButton.icon(
@@ -110,7 +111,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                     icon: const Icon(Icons.delete_sweep_outlined,
                         color: TracklyColors.rejected),
                     label: const Text(
-                      'Delete All',
+                      'Delete all',
                       style: TextStyle(color: TracklyColors.rejected),
                     ),
                   ),
@@ -125,20 +126,19 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                       child: GlassSurface(
-                        enableBlur: true,
-                        borderRadius: 14,
+                        borderRadius: 18,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 11,
                         ),
                         child: const Row(
                           children: [
-                            Icon(Icons.auto_delete_outlined, size: 18),
+                            Icon(Icons.auto_delete_outlined, size: 18, color: TracklyColors.text3),
                             SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 'Deleted items stay here for 30 days before auto-deleting. Recover or delete them anytime.',
-                                style: TextStyle(fontSize: 12.5, height: 1.35),
+                                style: TextStyle(fontSize: 12.5, height: 1.35, color: TracklyColors.text2),
                               ),
                             ),
                           ],
@@ -149,7 +149,6 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                       child: trashed.isEmpty
                           ? Center(
                               child: GlassSurface(
-                                enableBlur: true,
                                 borderRadius: 22,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 28,
@@ -158,9 +157,9 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                 child: const Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.delete_outline_rounded, size: 46),
+                                    Icon(Icons.delete_outline_rounded, size: 40, color: TracklyColors.text3),
                                     SizedBox(height: 10),
-                                    Text('Delete Bin is empty.'),
+                                    Text('Delete bin is empty.', style: TextStyle(color: TracklyColors.text2)),
                                   ],
                                 ),
                               ),
@@ -184,7 +183,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                 return GlassEntrance(
                                   index: index,
                                   child: GlassSurface(
-                                    borderRadius: 18,
+                                    borderRadius: TracklyTheme.cardRadius,
                                     padding: const EdgeInsets.all(16),
                                     child: Column(
                                       crossAxisAlignment:
@@ -194,6 +193,13 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
+                                            CompanyLogoAvatar(
+                                              company: job.company,
+                                              domain: job.companyDomain,
+                                              accentColor: TracklyColors.text3,
+                                              size: 42,
+                                            ),
+                                            const SizedBox(width: 12),
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment:
@@ -202,17 +208,17 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                                   Text(
                                                     job.company,
                                                     style: const TextStyle(
+                                                      fontFamily: TracklyTheme.fontDisplay,
                                                       fontSize: 16,
-                                                      fontWeight: FontWeight.w700,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: TracklyColors.text,
                                                     ),
                                                   ),
                                                   const SizedBox(height: 2),
                                                   Text(
                                                     job.role,
                                                     style: TextStyle(
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
+                                                      color: TracklyColors.text2,
                                                     ),
                                                   ),
                                                 ],
@@ -229,9 +235,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                               .textTheme
                                               .bodySmall
                                               ?.copyWith(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
+                                                color: TracklyColors.text2,
                                               ),
                                         ),
                                         const SizedBox(height: 12),
@@ -239,7 +243,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                           spacing: 10,
                                           runSpacing: 8,
                                           children: [
-                                            FilledButton.tonalIcon(
+                                            OutlinedButton.icon(
                                               onPressed: () => widget.controller
                                                   .restoreFromTrash(job.id),
                                               icon: const Icon(
@@ -260,7 +264,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                                 color: TracklyColors.rejected,
                                               ),
                                               label: const Text(
-                                                'Delete Forever',
+                                                'Delete forever',
                                                 style:
                                                     TextStyle(color: TracklyColors.rejected),
                                               ),

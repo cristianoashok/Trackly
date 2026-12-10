@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import '../../models/job_application.dart';
+import 'nocturne_widgets.dart';
+import 'status_pill.dart';
 
 class ManualJobInput {
   final String company;
@@ -59,7 +61,7 @@ class _AddJobDialogState extends State<AddJobDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add Job Application'),
+      title: const Text('Add job'),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -71,9 +73,8 @@ class _AddJobDialogState extends State<AddJobDialog> {
                 TextFormField(
                   controller: _companyController,
                   decoration: const InputDecoration(
-                    labelText: 'Company Name *',
+                    labelText: 'Company *',
                     hintText: 'e.g. Stripe',
-                    border: OutlineInputBorder(),
                   ),
                   validator: (v) =>
                       (v == null || v.trim().isEmpty) ? 'Enter company name' : null,
@@ -82,27 +83,26 @@ class _AddJobDialogState extends State<AddJobDialog> {
                 TextFormField(
                   controller: _roleController,
                   decoration: const InputDecoration(
-                    labelText: 'Job Title / Role',
+                    labelText: 'Role',
                     hintText: 'e.g. Operations Specialist',
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<JobStatus>(
-                  initialValue: _status,
-                  decoration: const InputDecoration(
-                    labelText: 'Current Status',
-                    border: OutlineInputBorder(),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final st in JobStatus.values)
+                        NocturnePill(
+                          label: st.label,
+                          color: StatusPill.readableAccent(st, Brightness.dark),
+                          selected: _status == st,
+                          onTap: () => setState(() => _status = st),
+                        ),
+                    ],
                   ),
-                  items: JobStatus.values
-                      .map((s) => DropdownMenuItem(
-                            value: s,
-                            child: Text(s.label),
-                          ))
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _status = val);
-                  },
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -123,9 +123,8 @@ class _AddJobDialogState extends State<AddJobDialog> {
                   controller: _noteController,
                   maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Note (Optional)',
+                    labelText: 'Note (optional)',
                     hintText: 'e.g. Applied via company career page',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ],
@@ -152,7 +151,7 @@ class _AddJobDialogState extends State<AddJobDialog> {
               );
             }
           },
-          child: const Text('Add Job'),
+          child: const Text('Add job'),
         ),
       ],
     );

@@ -108,7 +108,6 @@ class _LogsScreenState extends State<LogsScreen> {
                       child: filtered.isEmpty
                           ? Center(
                               child: GlassSurface(
-                                enableBlur: true,
                                 borderRadius: 20,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 24,

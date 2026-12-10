@@ -814,7 +814,7 @@ class _EditJobDetailsDialogState extends State<EditJobDetailsDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Edit Job Details'),
+      title: const Text('Edit job'),
       content: SizedBox(
         width: 400,
         child: Column(
@@ -824,7 +824,6 @@ class _EditJobDetailsDialogState extends State<EditJobDetailsDialog> {
               controller: _companyController,
               decoration: InputDecoration(
                 labelText: 'Company',
-                border: const OutlineInputBorder(),
                 errorText: _errorText,
               ),
             ),
@@ -832,8 +831,7 @@ class _EditJobDetailsDialogState extends State<EditJobDetailsDialog> {
             TextField(
               controller: _roleController,
               decoration: const InputDecoration(
-                labelText: 'Role / Position',
-                border: OutlineInputBorder(),
+                labelText: 'Role',
               ),
             ),
           ],
@@ -922,10 +920,9 @@ class _MergeDuplicateDialogState extends State<MergeDuplicateDialog> {
               controller: _filterController,
               onChanged: (v) => setState(() => _query = v),
               decoration: const InputDecoration(
-                hintText: 'Filter jobs...',
+                hintText: 'Filter jobs',
                 prefixIcon: Icon(Icons.search_rounded),
                 isDense: true,
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 8),
@@ -934,13 +931,22 @@ class _MergeDuplicateDialogState extends State<MergeDuplicateDialog> {
                   ? const Center(child: Text('No matching jobs found.'))
                   : ListView.separated(
                       itemCount: visible.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      separatorBuilder: (_, _) => const SizedBox(height: 2),
                       itemBuilder: (_, index) {
                         final candidate = visible[index];
                         return ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                           contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 4,
+                            horizontal: 8,
                             vertical: 2,
+                          ),
+                          leading: CompanyLogoAvatar(
+                            company: candidate.company,
+                            domain: candidate.companyDomain,
+                            accentColor: TracklyColors.text3,
+                            size: 36,
                           ),
                           title: Text(
                             candidate.company,

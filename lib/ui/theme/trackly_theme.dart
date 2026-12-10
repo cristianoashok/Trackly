@@ -248,6 +248,42 @@ class TracklyTheme {
           side: BorderSide(color: strongBorder),
         ),
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.black
+              : TracklyColors.text2,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.white
+              : TracklyColors.surface3,
+        ),
+        trackOutlineColor: WidgetStateProperty.all(TracklyColors.line2),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.white
+              : Colors.transparent,
+        ),
+        checkColor: WidgetStateProperty.all(Colors.black),
+        side: const BorderSide(color: TracklyColors.line2, width: 1.5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: TracklyColors.dialog,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: TracklyColors.line2),
+        ),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: TracklyColors.text,
+        linearTrackColor: TracklyColors.surface3,
+      ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
