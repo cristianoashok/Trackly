@@ -8,6 +8,7 @@ import '../../state/trackly_controller.dart';
 import 'company_logo_avatar.dart';
 import 'glass_surface.dart';
 import 'status_pill.dart';
+import '../theme/trackly_theme.dart';
 
 /// Modal details sheet showing company background, status dropdown, timeline
 /// events (with matched email lines), edit/merge actions, and personal notes.
@@ -226,10 +227,10 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.green.withValues(alpha: 0.14),
+                        color: TracklyColors.offer.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: Colors.green.withValues(alpha: 0.28),
+                          color: TracklyColors.offer.withValues(alpha: 0.28),
                         ),
                       ),
                       child: Text(
@@ -238,8 +239,8 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           color: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0xFF4ADE80)
-                              : Colors.green.shade800,
+                              ? TracklyColors.offer
+                              : TracklyColors.offer,
                         ),
                       ),
                     ),
@@ -460,7 +461,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                               ? Icons.star_rounded
                               : Icons.star_outline_rounded,
                           color:
-                              liveJob.isPriority ? Colors.amber.shade700 : null,
+                              liveJob.isPriority ? TracklyColors.test : null,
                         ),
                       ),
                       IconButton(
@@ -485,13 +486,13 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                         value: status,
                         child: Row(
                           children: [
-                            Icon(status.icon, size: 18, color: status.color),
+                            Icon(status.icon, size: 18, color: StatusPill.readableAccent(status, Brightness.dark)),
                             const SizedBox(width: 10),
                             Text(
                               status.label,
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: status.color,
+                                color: StatusPill.readableAccent(status, Brightness.dark),
                               ),
                             ),
                           ],
@@ -538,7 +539,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                           padding: const EdgeInsets.only(bottom: 10),
                           child: GlassSurface(
                             borderRadius: 16,
-                            tintColor: isRejected ? Colors.red : eventAccent,
+                            tintColor: isRejected ? TracklyColors.rejected : eventAccent,
                             padding: const EdgeInsets.all(14),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -602,7 +603,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: (isRejected
-                                                    ? Colors.red
+                                                    ? TracklyColors.rejected
                                                     : eventAccent)
                                                 .withValues(alpha: 0.10),
                                             borderRadius:
@@ -610,7 +611,7 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                                             border: Border(
                                               left: BorderSide(
                                                 color: isRejected
-                                                    ? Colors.red
+                                                    ? TracklyColors.rejected
                                                     : eventAccent,
                                                 width: 3,
                                               ),
@@ -705,9 +706,9 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                           }
                         },
                         icon:
-                            const Icon(Icons.delete_outline, color: Colors.red),
+                            const Icon(Icons.delete_outline, color: TracklyColors.rejected),
                         label: const Text('Move to Bin',
-                            style: TextStyle(color: Colors.red)),
+                            style: TextStyle(color: TracklyColors.rejected)),
                       ),
                       if (hasOtherJobs)
                         OutlinedButton.icon(

@@ -1,4 +1,4 @@
-import 'dart:ui' show FontFeature;
+import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -202,6 +202,87 @@ class NocturnePill extends StatelessWidget {
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom dock with three tabs: Jobs, Insights, Settings.
+/// Glass bar (rgba 8,8,10,.82, blur 20), hairline top border, no centre orb.
+class NocturneDock extends StatelessWidget {
+  final int current;
+  final ValueChanged<int> onSelect;
+
+  const NocturneDock({
+    super.key,
+    required this.current,
+    required this.onSelect,
+  });
+
+  static const _tabs = <(IconData, String)>[
+    (Icons.work_outline_rounded, 'Jobs'),
+    (Icons.insights_rounded, 'Insights'),
+    (Icons.settings_outlined, 'Settings'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: TracklyColors.glassBlur,
+          sigmaY: TracklyColors.glassBlur,
+        ),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 8 + bottom),
+          decoration: const BoxDecoration(
+            color: TracklyColors.glass,
+            border: Border(top: BorderSide(color: TracklyColors.line)),
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < _tabs.length; i++)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == current,
+                    label: _tabs[i].$2,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onSelect(i),
+                      child: SizedBox(
+                        height: 52,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              _tabs[i].$1,
+                              size: 24,
+                              color: i == current
+                                  ? TracklyColors.text
+                                  : TracklyColors.text3,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _tabs[i].$2,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: i == current
+                                    ? TracklyColors.text
+                                    : TracklyColors.text3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

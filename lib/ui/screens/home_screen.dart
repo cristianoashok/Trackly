@@ -15,6 +15,7 @@ import '../widgets/nocturne_widgets.dart';
 import '../widgets/status_pill.dart';
 import 'insights_screen.dart';
 import 'settings_screen.dart';
+import 'tab_nav.dart';
 
 enum JobSortOption {
   latestUpdate('Latest Update', 'Latest'),
@@ -289,6 +290,10 @@ class _HomeScreenState extends State<HomeScreen> {
         return TracklyBackdrop(
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            bottomNavigationBar: NocturneDock(
+              current: 0,
+              onSelect: (i) => goToTab(context, widget.controller, from: 0, to: i),
+            ),
             body: SafeArea(
               bottom: false,
               child: !ctrl.isInitialized

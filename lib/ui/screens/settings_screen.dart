@@ -11,6 +11,9 @@ import '../../state/trackly_controller.dart';
 import '../widgets/glass_surface.dart';
 import 'logs_screen.dart';
 import 'trash_bin_screen.dart';
+import '../theme/trackly_theme.dart';
+import '../widgets/nocturne_widgets.dart';
+import 'tab_nav.dart';
 
 /// Settings screen for 1-click Google Sign-In, user-chosen AI models with
 /// write-only API key entry, rolling scan memory, and deep diagnostic logs.
@@ -115,6 +118,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return TracklyBackdrop(
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            bottomNavigationBar: NocturneDock(
+              current: 2,
+              onSelect: (i) => goToTab(context, widget.controller, from: 2, to: i),
+            ),
             appBar: const FrostedAppBar(
               title: Text('Trackly Settings'),
             ),
@@ -192,7 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               letterSpacing: 1.1,
               fontWeight: FontWeight.w700,
               color: isDark
-                  ? const Color(0xFF94A3B8)
+                  ? TracklyColors.text3
                   : Theme.of(context).colorScheme.onSurfaceVariant,
             ),
       ),
@@ -280,8 +287,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _stepChip({required String label, required bool done}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final color = done
-        ? (isDark ? const Color(0xFF4ADE80) : Colors.green.shade700)
-        : (isDark ? const Color(0xFFFBBF24) : Colors.orange.shade800);
+        ? (isDark ? TracklyColors.offer : TracklyColors.offer)
+        : (isDark ? TracklyColors.test : TracklyColors.test);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
@@ -321,14 +328,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final color = isError
-        ? (isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800)
-        : (isDark ? const Color(0xFF86EFAC) : Colors.green.shade800);
+        ? (isDark ? TracklyColors.rejected : TracklyColors.rejected)
+        : (isDark ? TracklyColors.offer : TracklyColors.offer);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassSurface(
         enableBlur: true,
         borderRadius: 16,
-        tintColor: isError ? Colors.red : Colors.green,
+        tintColor: isError ? TracklyColors.rejected : TracklyColors.offer,
         borderColor: color.withValues(alpha: 0.30),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
@@ -390,13 +397,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (isSignedIn) ...[
             GlassSurface(
               borderRadius: 14,
-              tintColor: Colors.green,
+              tintColor: TracklyColors.offer,
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
                   Icon(
                     Icons.verified_user_rounded,
-                    color: isDark ? const Color(0xFF4ADE80) : Colors.green,
+                    color: isDark ? TracklyColors.offer : TracklyColors.offer,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -429,10 +436,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TextButton.icon(
               onPressed:
                   ctrl.isSyncing ? null : () => _confirmRemoveDriveData(ctrl),
-              icon: const Icon(Icons.cloud_off_outlined, color: Colors.red, size: 18),
+              icon: const Icon(Icons.cloud_off_outlined, color: TracklyColors.rejected, size: 18),
               label: const Text(
                 'Remove Saved Drive Data',
-                style: TextStyle(color: Colors.red),
+                style: TextStyle(color: TracklyColors.rejected),
               ),
             ),
           ] else if (hasOAuth) ...[
@@ -533,7 +540,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       decoration: BoxDecoration(
                         color: provider.isActiveForScanning
-                            ? Colors.green.withValues(alpha: 0.14)
+                            ? TracklyColors.offer.withValues(alpha: 0.14)
                             : Colors.grey.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -544,8 +551,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           fontWeight: FontWeight.w600,
                           color: provider.isActiveForScanning
                               ? (isDark
-                                  ? const Color(0xFF4ADE80)
-                                  : Colors.green.shade800)
+                                  ? TracklyColors.offer
+                                  : TracklyColors.offer)
                               : Colors.grey.shade700,
                         ),
                       ),
@@ -576,7 +583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       if (hasSavedKey && !_isReplacingApiKey)
                         GlassSurface(
                           borderRadius: 14,
-                          tintColor: Colors.green,
+                          tintColor: TracklyColors.offer,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 10,
@@ -586,8 +593,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Icon(
                                 Icons.key_rounded,
                                 color: isDark
-                                    ? const Color(0xFF4ADE80)
-                                    : Colors.green,
+                                    ? TracklyColors.offer
+                                    : TracklyColors.offer,
                                 size: 20,
                               ),
                               const SizedBox(width: 10),
@@ -597,8 +604,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   style: TextStyle(
                                     fontWeight: FontWeight.w600,
                                     color: isDark
-                                        ? const Color(0xFF86EFAC)
-                                        : Colors.green.shade800,
+                                        ? TracklyColors.offer
+                                        : TracklyColors.offer,
                                   ),
                                 ),
                               ),

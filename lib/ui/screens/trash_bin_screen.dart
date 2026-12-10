@@ -5,6 +5,7 @@ import '../../models/app_data.dart';
 import '../../state/trackly_controller.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/status_pill.dart';
+import '../theme/trackly_theme.dart';
 
 /// Displays deleted job applications kept for 30 days so users can recover
 /// individual items, permanently delete one item, or empty the entire Delete Bin.
@@ -107,10 +108,10 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                   TextButton.icon(
                     onPressed: _confirmEmptyBin,
                     icon: const Icon(Icons.delete_sweep_outlined,
-                        color: Colors.red),
+                        color: TracklyColors.rejected),
                     label: const Text(
                       'Delete All',
-                      style: TextStyle(color: Colors.red),
+                      style: TextStyle(color: TracklyColors.rejected),
                     ),
                   ),
               ],
@@ -256,12 +257,12 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                               icon: const Icon(
                                                 Icons.delete_forever_outlined,
                                                 size: 18,
-                                                color: Colors.red,
+                                                color: TracklyColors.rejected,
                                               ),
                                               label: const Text(
                                                 'Delete Forever',
                                                 style:
-                                                    TextStyle(color: Colors.red),
+                                                    TextStyle(color: TracklyColors.rejected),
                                               ),
                                             ),
                                           ],

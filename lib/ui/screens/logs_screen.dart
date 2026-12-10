@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/app_logger.dart';
 import '../widgets/glass_surface.dart';
+import '../theme/trackly_theme.dart';
 
 /// In-app diagnostic log viewer allowing users to inspect, filter, and copy
 /// deep Trackly logs directly on Android or Windows without USB debugging.
@@ -125,18 +126,18 @@ class _LogsScreenState extends State<LogsScreen> {
                                 final isError = entry.level == 'ERROR';
                                 final isWarn = entry.level == 'WARN';
                                 final tint = isError
-                                    ? Colors.red
+                                    ? TracklyColors.rejected
                                     : isWarn
-                                        ? Colors.amber
+                                        ? TracklyColors.test
                                         : null;
                                 final fg = isError
                                     ? (isDark
-                                        ? const Color(0xFFFCA5A5)
-                                        : Colors.red.shade800)
+                                        ? TracklyColors.rejected
+                                        : TracklyColors.rejected)
                                     : isWarn
                                         ? (isDark
-                                            ? const Color(0xFFFCD34D)
-                                            : Colors.amber.shade800)
+                                            ? TracklyColors.test
+                                            : TracklyColors.test)
                                         : Theme.of(context)
                                             .colorScheme
                                             .onSurface;

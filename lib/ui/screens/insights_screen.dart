@@ -8,6 +8,9 @@ import '../widgets/company_logo_avatar.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/job_detail_sheet.dart';
 import '../widgets/status_pill.dart';
+import '../theme/trackly_theme.dart';
+import '../widgets/nocturne_widgets.dart';
+import 'tab_nav.dart';
 
 /// Displays application funnel & response rate stats plus upcoming
 /// interview/assessment deadlines extracted from job emails.
@@ -59,6 +62,10 @@ class InsightsScreen extends StatelessWidget {
         return TracklyBackdrop(
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            bottomNavigationBar: NocturneDock(
+              current: 1,
+              onSelect: (i) => goToTab(context, widget.controller, from: 1, to: i),
+            ),
             appBar: const FrostedAppBar(
               title: Text('Stats & Deadlines'),
             ),
@@ -231,22 +238,22 @@ class InsightsScreen extends StatelessWidget {
       (
         label: 'Applications',
         value: '$total',
-        accent: isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
+        accent: isDark ? TracklyColors.applied : TracklyColors.applied,
       ),
       (
         label: 'Response Rate',
         value: '$responseRate%',
-        accent: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+        accent: isDark ? TracklyColors.test : TracklyColors.test,
       ),
       (
         label: 'Interview+ Rate',
         value: '$interviewRate%',
-        accent: isDark ? const Color(0xFFC084FC) : const Color(0xFF7C3AED),
+        accent: isDark ? TracklyColors.interview : TracklyColors.interview,
       ),
       (
         label: 'Priority Tracked',
         value: '$priorityCount',
-        accent: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488),
+        accent: isDark ? TracklyColors.offer : TracklyColors.offer,
       ),
     ];
 
