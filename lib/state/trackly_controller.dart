@@ -22,6 +22,7 @@ enum ScanTriggerResult {
   completed,
   needsStartDate,
   needsSignIn,
+  needsAiNotice,
   failed,
 }
 
@@ -53,6 +54,13 @@ class TracklyController extends ChangeNotifier {
   GoogleUserProfile? user;
   AiProviderType selectedProvider = AiProviderType.gemini;
   final Map<AiProviderType, String> apiKeys = {};
+
+  /// AI providers the user agreed to send candidate job emails to.
+  final Set<AiProviderType> aiNoticeAccepted = {};
+
+  /// Saved UI preferences (applied by main.dart after [initialize]).
+  bool boardViewPref = false;
+  bool calmModePref = false;
   String googleClientId = '';
   String googleClientSecret = '';
   String copilotEndpoint = '';
@@ -88,6 +96,10 @@ class TracklyController extends ChangeNotifier {
     for (final provider in AiProviderType.values) {
       apiKeys[provider] = await _settings.loadApiKey(provider);
     }
+    aiNoticeAccepted
+      ..clear()
+      ..addAll(await _settings.loadAiNoticeAccepted());
+    await loadUiPrefs();
     googleClientId = await _settings.loadGoogleClientId();
     googleClientSecret = await _settings.loadGoogleClientSecret();
     copilotEndpoint = await _settings.loadCopilotEndpoint();
@@ -113,6 +125,37 @@ class TracklyController extends ChangeNotifier {
   }
 
   String get activeApiKey => apiKeys[selectedProvider] ?? '';
+
+  /// True when a scan would send emails to an AI provider the user has not
+  /// yet agreed to (see the AI data notice).
+  bool needsAiNoticeFor(AiProviderType provider) =>
+      provider.requiresApiKey && !aiNoticeAccepted.contains(provider);
+
+  bool get needsAiNotice =>
+      activeApiKey.trim().isNotEmpty && needsAiNoticeFor(selectedProvider);
+
+  Future<void> acceptAiNotice(AiProviderType provider) async {
+    if (!provider.requiresApiKey) return;
+    aiNoticeAccepted.add(provider);
+    await _settings.saveAiNoticeAccepted(aiNoticeAccepted);
+    notifyListeners();
+  }
+
+  /// Loads saved UI preferences only (quick; no network).
+  Future<void> loadUiPrefs() async {
+    boardViewPref = await _settings.loadBoardView();
+    calmModePref = await _settings.loadCalmMode();
+  }
+
+  Future<void> saveBoardViewPref(bool enabled) async {
+    boardViewPref = enabled;
+    await _settings.saveBoardView(enabled);
+  }
+
+  Future<void> saveCalmModePref(bool enabled) async {
+    calmModePref = enabled;
+    await _settings.saveCalmMode(enabled);
+  }
 
   bool get hasBundledGoogleOAuth => AppOAuthConfig.hasBundledCredentials;
 
@@ -424,6 +467,18 @@ class TracklyController extends ChangeNotifier {
       await setScanStartDate(firstTimeStartDate);
     } else if (data.scanStartDate == null) {
       return ScanTriggerResult.needsStartDate;
+    }
+
+    if (needsAiNotice) {
+      // Never send email text to an AI provider before the user has agreed.
+      errorMessage =
+          'Review the AI data notice for ${selectedProvider.displayName} before scanning.';
+      AppLogger.instance.warn(
+        LogCategory.app,
+        'Scan skipped: AI data notice not yet accepted for ${selectedProvider.name}.',
+      );
+      notifyListeners();
+      return ScanTriggerResult.needsAiNotice;
     }
 
     isScanning = true;

@@ -10,6 +10,7 @@ import '../../models/ai_provider.dart';
 import '../../services/app_logger.dart';
 import '../../state/trackly_controller.dart';
 import '../theme/trackly_theme.dart';
+import '../widgets/ai_data_notice.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/nocturne_widgets.dart';
 import '../widgets/provider_cards.dart';
@@ -604,6 +605,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: () async {
                 final keyText = _apiKeyController.text.trim();
                 if (keyText.isEmpty) return;
+                if (!await ensureAiDataNotice(context, ctrl, p)) return;
                 await ctrl.saveApiKey(p, keyText);
                 if (p == AiProviderType.copilot) {
                   await ctrl.saveCopilotEndpoint(
@@ -616,6 +618,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 });
                 _toast('${p.displayName} key saved on this device.');
               },
+            ),
+            NocturneButton(
+              kind: NocturneButtonKind.ghost,
+              label: 'What is sent',
+              icon: Icons.info_outline_rounded,
+              height: 44,
+              onPressed: () => showAiDataNotice(context, p, readOnly: true),
             ),
             if (showCancel)
               NocturneButton(

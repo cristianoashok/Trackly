@@ -57,6 +57,29 @@ class _InMemorySettingsService extends SettingsService {
   Future<void> saveApiKey(AiProviderType provider, String key) async =>
       _keys[provider] = key.trim();
 
+  Set<AiProviderType> _aiNotice = {};
+  bool _boardView = false;
+  bool _calmMode = false;
+
+  @override
+  Future<Set<AiProviderType>> loadAiNoticeAccepted() async => {..._aiNotice};
+
+  @override
+  Future<void> saveAiNoticeAccepted(Set<AiProviderType> providers) async =>
+      _aiNotice = {...providers};
+
+  @override
+  Future<bool> loadBoardView() async => _boardView;
+
+  @override
+  Future<void> saveBoardView(bool enabled) async => _boardView = enabled;
+
+  @override
+  Future<bool> loadCalmMode() async => _calmMode;
+
+  @override
+  Future<void> saveCalmMode(bool enabled) async => _calmMode = enabled;
+
   @override
   Future<String> loadCopilotEndpoint() async => _copilotEndpoint;
 

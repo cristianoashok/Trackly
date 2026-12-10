@@ -9,6 +9,9 @@ class SettingsService {
   static const _keyCloudData = 'cloudData';
   static const _keyAiProvider = 'aiProvider';
   static const _keyApiKeys = 'apiKeys';
+  static const _keyAiNoticeAccepted = 'aiDataNoticeAccepted';
+  static const _keyBoardView = 'uiBoardView';
+  static const _keyCalmMode = 'uiCalmMode';
   static const _keyCopilotEndpoint = 'copilotEndpoint';
   static const _keyGoogleClientId = 'googleClientId';
   static const _keyGoogleClientSecret = 'googleClientSecret';
@@ -191,6 +194,46 @@ class SettingsService {
   Future<void> saveDeepLoggingEnabled(bool enabled) async {
     final map = Map<String, dynamic>.from(await _loadMap());
     map[_keyDeepLogging] = enabled;
+    await _saveMap(map);
+  }
+
+  /// AI providers the user has agreed to send candidate job emails to.
+  Future<Set<AiProviderType>> loadAiNoticeAccepted() async {
+    final map = await _loadMap();
+    final raw = map[_keyAiNoticeAccepted];
+    if (raw is! List) return {};
+    return raw
+        .whereType<String>()
+        .map(AiProviderType.fromString)
+        .where((p) => p.requiresApiKey)
+        .toSet();
+  }
+
+  Future<void> saveAiNoticeAccepted(Set<AiProviderType> providers) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyAiNoticeAccepted] = providers.map((p) => p.name).toList();
+    await _saveMap(map);
+  }
+
+  Future<bool> loadBoardView() async {
+    final map = await _loadMap();
+    return map[_keyBoardView] as bool? ?? false;
+  }
+
+  Future<void> saveBoardView(bool enabled) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyBoardView] = enabled;
+    await _saveMap(map);
+  }
+
+  Future<bool> loadCalmMode() async {
+    final map = await _loadMap();
+    return map[_keyCalmMode] as bool? ?? false;
+  }
+
+  Future<void> saveCalmMode(bool enabled) async {
+    final map = Map<String, dynamic>.from(await _loadMap());
+    map[_keyCalmMode] = enabled;
     await _saveMap(map);
   }
 

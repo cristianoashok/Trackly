@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/trackly_controller.dart';
 import '../theme/trackly_theme.dart';
+import '../widgets/ai_data_notice.dart';
 import '../widgets/first_scan_dialog.dart';
 import '../widgets/nocturne_widgets.dart';
 import '../widgets/provider_cards.dart';
@@ -59,6 +60,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final ctrl = widget.controller;
     final key = _keyController.text.trim();
     if (key.isNotEmpty) {
+      if (!await ensureAiDataNotice(context, ctrl, ctrl.selectedProvider)) {
+        return;
+      }
       await ctrl.saveApiKey(ctrl.selectedProvider, key);
       _keyController.clear();
     }

@@ -99,10 +99,25 @@ class _TracklyAppState extends State<TracklyApp> {
   void initState() {
     super.initState();
     _controller.initialize();
+    _controller.loadUiPrefs().then((_) {
+      if (!mounted) return;
+      // Restore saved UI preferences, then keep saving them when they change.
+      TracklyPrefs.boardView.value = _controller.boardViewPref;
+      TracklyMotion.calm.value = _controller.calmModePref;
+      TracklyPrefs.boardView.addListener(_saveBoardView);
+      TracklyMotion.calm.addListener(_saveCalmMode);
+    });
   }
+
+  void _saveBoardView() =>
+      _controller.saveBoardViewPref(TracklyPrefs.boardView.value);
+
+  void _saveCalmMode() => _controller.saveCalmModePref(TracklyMotion.calm.value);
 
   @override
   void dispose() {
+    TracklyPrefs.boardView.removeListener(_saveBoardView);
+    TracklyMotion.calm.removeListener(_saveCalmMode);
     _controller.dispose();
     super.dispose();
   }

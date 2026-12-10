@@ -7,6 +7,7 @@ import '../../models/job_application.dart';
 import '../../services/job_scanner_service.dart';
 import '../../state/trackly_controller.dart';
 import '../theme/trackly_theme.dart';
+import '../widgets/ai_data_notice.dart';
 import '../widgets/company_logo_avatar.dart';
 import '../widgets/first_scan_dialog.dart';
 import '../widgets/glass_surface.dart';
@@ -143,6 +144,13 @@ class _HomeScreenState extends State<HomeScreen> {
       if (startDate == null) return;
     }
 
+    if (!mounted) return;
+    if (ctrl.needsAiNotice &&
+        !await ensureAiDataNotice(context, ctrl, ctrl.selectedProvider)) {
+      return;
+    }
+    if (!mounted) return;
+
     setState(() {
       _userScan = true;
       _scanExpanded = true;
@@ -157,6 +165,11 @@ class _HomeScreenState extends State<HomeScreen> {
           error: true);
       return;
     }
+    if (ctrl.needsAiNotice &&
+        !await ensureAiDataNotice(context, ctrl, ctrl.selectedProvider)) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _onboarding = false;
       _userScan = true;
