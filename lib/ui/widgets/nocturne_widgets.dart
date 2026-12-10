@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -289,4 +290,224 @@ class NocturneDock extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Scan progress card: a radar sweep, the live message and counts, and a stop
+/// button. Tap the header to minimise it to a one-line pill. Visual only: all
+/// values and callbacks come from the caller.
+class ScanRadarCard extends StatefulWidget {
+  final String message;
+  final String details;
+  final bool stopping;
+  final VoidCallback? onStop;
+
+  const ScanRadarCard({
+    super.key,
+    required this.message,
+    required this.details,
+    required this.stopping,
+    required this.onStop,
+  });
+
+  @override
+  State<ScanRadarCard> createState() => _ScanRadarCardState();
+}
+
+class _ScanRadarCardState extends State<ScanRadarCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  );
+  bool _minimized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _spin.stop();
+    } else if (!_spin.isAnimating) {
+      _spin.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radar = SizedBox(
+      width: _minimized ? 22 : 64,
+      height: _minimized ? 22 : 64,
+      child: AnimatedBuilder(
+        animation: _spin,
+        builder: (_, _) =>
+            CustomPaint(painter: _RadarPainter(_spin.value)),
+      ),
+    );
+
+    if (_minimized) {
+      return Semantics(
+        button: true,
+        label: 'Scan in progress, tap to expand',
+        child: GestureDetector(
+          onTap: () => setState(() => _minimized = false),
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: TracklyColors.surface1,
+              borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
+              border: Border.all(color: TracklyColors.line2),
+            ),
+            child: Row(
+              children: [
+                radar,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.message,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: TracklyColors.text,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.expand_more_rounded,
+                    size: 20, color: TracklyColors.text3),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: TracklyColors.surface1,
+        borderRadius: BorderRadius.circular(TracklyTheme.cardRadius),
+        border: Border.all(color: TracklyColors.line),
+      ),
+      child: Row(
+        children: [
+          radar,
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.message,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: TracklyColors.text,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  widget.details,
+                  style: const TextStyle(
+                    fontFamily: TracklyTheme.fontMono,
+                    fontSize: 11,
+                    height: 1.4,
+                    color: TracklyColors.text3,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: widget.stopping ? null : widget.onStop,
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius:
+                              BorderRadius.circular(TracklyTheme.pillRadius),
+                          border: Border.all(
+                            color: TracklyColors.rejected
+                                .withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Text(
+                          widget.stopping ? 'Stopping...' : 'Stop',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: TracklyColors.rejected,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      onTap: () => setState(() => _minimized = true),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'Minimise',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: TracklyColors.text2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RadarPainter extends CustomPainter {
+  final double t;
+
+  const _RadarPainter(this.t);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = TracklyColors.line2;
+    canvas.drawCircle(c, r - 0.5, ring);
+    canvas.drawCircle(c, r * 0.62, ring);
+    canvas.drawCircle(c, r * 0.24, ring);
+
+    final angle = t * 2 * math.pi;
+    // Fading trail behind the sweep line.
+    for (var i = 0; i < 12; i++) {
+      final a = angle - i * 0.07;
+      final p = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round
+        ..color = TracklyColors.offer.withValues(alpha: 0.5 * (1 - i / 12));
+      canvas.drawLine(
+        c,
+        c + Offset(math.cos(a), math.sin(a)) * (r - 1),
+        p,
+      );
+    }
+    canvas.drawCircle(c, 2, Paint()..color = TracklyColors.offer);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RadarPainter old) => old.t != t;
 }

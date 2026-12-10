@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/app_logger.dart';
 import '../widgets/glass_surface.dart';
+import '../widgets/nocturne_widgets.dart';
 import '../theme/trackly_theme.dart';
 
 /// In-app diagnostic log viewer allowing users to inspect, filter, and copy
@@ -33,7 +34,7 @@ class _LogsScreenState extends State<LogsScreen> {
           child: Scaffold(
             backgroundColor: Colors.transparent,
             appBar: FrostedAppBar(
-              title: const Text('Trackly Diagnostic Logs'),
+              title: const Text('Diagnostic logs'),
               actions: [
                 IconButton(
                   tooltip: 'Copy all logs',
@@ -75,10 +76,11 @@ class _LogsScreenState extends State<LogsScreen> {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            FilterChip(
+                            NocturnePill(
                               selected: _selectedCategory == null,
-                              label: Text('All (${all.length})'),
-                              onSelected: (_) =>
+                              label: 'All',
+                              count: all.length,
+                              onTap: () =>
                                   setState(() => _selectedCategory = null),
                             ),
                             const SizedBox(width: 8),
@@ -87,10 +89,11 @@ class _LogsScreenState extends State<LogsScreen> {
                                   all.where((e) => e.category == cat).length;
                               return Padding(
                                 padding: const EdgeInsets.only(right: 8),
-                                child: FilterChip(
+                                child: NocturnePill(
                                   selected: _selectedCategory == cat,
-                                  label: Text('${cat.label} ($count)'),
-                                  onSelected: (_) => setState(() {
+                                  label: cat.label,
+                                  count: count,
+                                  onTap: () => setState(() {
                                     _selectedCategory =
                                         _selectedCategory == cat ? null : cat;
                                   }),
@@ -148,7 +151,7 @@ class _LogsScreenState extends State<LogsScreen> {
                                   child: SelectableText(
                                     entry.formatLine(),
                                     style: TextStyle(
-                                      fontFamily: 'monospace',
+                                      fontFamily: TracklyTheme.fontMono,
                                       fontSize: 12,
                                       height: 1.4,
                                       color: fg,

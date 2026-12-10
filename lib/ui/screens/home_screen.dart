@@ -740,40 +740,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final p = ctrl.scanProgress!;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-      child: GlassSurface(
-        borderRadius: 18,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const SizedBox(
-                  width: 15,
-                  height: 15,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    p.message,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              'Checked: ${p.totalListed} • Skipped fingerprinted: ${p.skippedFingerprinted} • '
-              'AI analyzed: ${p.analyzedWithAi}',
-              style: const TextStyle(
-                fontFamily: TracklyTheme.fontMono,
-                fontSize: 11.5,
-                color: TracklyColors.text3,
-              ),
-            ),
-          ],
-        ),
+      child: ScanRadarCard(
+        message: p.message,
+        details:
+            'Checked ${p.totalListed} · Skipped ${p.skippedFingerprinted} · AI ${p.analyzedWithAi}',
+        stopping: ctrl.isStoppingScan,
+        onStop: ctrl.stopScan,
       ),
     );
   }
