@@ -123,7 +123,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onSelect: (i) => goToTab(context, widget.controller, from: 2, to: i),
             ),
             appBar: const FrostedAppBar(
-              title: Text('Trackly Settings'),
+              title: Text('Settings'),
             ),
             body: Align(
               alignment: Alignment.topCenter,
