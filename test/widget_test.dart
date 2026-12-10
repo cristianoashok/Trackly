@@ -321,13 +321,8 @@ void main() {
     expect(controller.activeApiKey, isEmpty);
   });
 
-  test('AppOAuthConfig and refreshGoogleDesktopToken use HTTPS proxy without sending client_secret',
+  test('refreshGoogleDesktopToken posts straight to Google\'s token endpoint',
       () async {
-    expect(
-      () => AppOAuthConfig.resolveTokenEndpoint('http://example.com/token'),
-      throwsArgumentError,
-    );
-
     Uri? capturedUri;
     Map<String, String>? capturedFields;
     final mockClient = MockClient((request) async {
@@ -341,16 +336,16 @@ void main() {
 
     final result = await refreshGoogleDesktopToken(
       clientId: 'app-id.apps.googleusercontent.com',
-      clientSecret: 'should-never-be-sent',
-      tokenProxyUrl: 'https://auth.trackly.example/token',
+      clientSecret: 'desktop-client-secret',
       refreshToken: 'refresh-123',
       httpClient: mockClient,
     );
 
-    expect(capturedUri.toString(), 'https://auth.trackly.example/token');
+    expect(capturedUri, AppOAuthConfig.tokenEndpoint);
+    expect(capturedUri.toString(), 'https://oauth2.googleapis.com/token');
     expect(capturedFields?['client_id'], 'app-id.apps.googleusercontent.com');
+    expect(capturedFields?['client_secret'], 'desktop-client-secret');
     expect(capturedFields?['refresh_token'], 'refresh-123');
-    expect(capturedFields?.containsKey('client_secret'), isFalse);
     expect(result.accessToken, 'new-access-token');
   });
 

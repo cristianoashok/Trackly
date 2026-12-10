@@ -84,12 +84,11 @@ Future<void> _setSignInKeepAlive(bool on) async {
   }
 }
 
-/// Posts to Google's token endpoint (or the Option B HTTPS auth broker) with
+/// Posts to Google's token endpoint with
 /// brief foreground-wait + retry so Android devices don't fail DNS lookup while
 /// returning from the browser tab to Trackly.
 Future<http.Response> _postTokenWithRetry(
   Map<String, String> body, {
-  String? tokenProxyUrl,
   http.Client? httpClient,
 }) async {
   if (Platform.isAndroid) {
@@ -97,7 +96,7 @@ Future<http.Response> _postTokenWithRetry(
     await Future<void>.delayed(const Duration(milliseconds: 350));
   }
 
-  final endpoint = AppOAuthConfig.resolveTokenEndpoint(tokenProxyUrl);
+  final endpoint = AppOAuthConfig.tokenEndpoint;
   final ownsClient = httpClient == null;
   final client = httpClient ?? http.Client();
 
@@ -154,7 +153,6 @@ Future<http.Response> _postTokenWithRetry(
 Future<DesktopOAuthResult> signInWithGoogleDesktop({
   required String clientId,
   String? clientSecret,
-  String? tokenProxyUrl,
   required List<String> scopes,
 }) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -288,16 +286,11 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
       'grant_type': 'authorization_code',
       'code_verifier': codeVerifier,
     };
-    final hasProxy =
-        (tokenProxyUrl ?? AppOAuthConfig.oauthTokenProxyUrl).trim().isNotEmpty;
-    if (!hasProxy && clientSecret != null && clientSecret.isNotEmpty) {
+    if (clientSecret != null && clientSecret.isNotEmpty) {
       tokenBody['client_secret'] = clientSecret;
     }
 
-    final tokenResponse = await _postTokenWithRetry(
-      tokenBody,
-      tokenProxyUrl: tokenProxyUrl,
-    );
+    final tokenResponse = await _postTokenWithRetry(tokenBody);
     AppLogger.instance.info(
       LogCategory.oauth,
       'Token endpoint HTTP status=${tokenResponse.statusCode}',
@@ -345,7 +338,6 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
 Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   required String clientId,
   String? clientSecret,
-  String? tokenProxyUrl,
   required String refreshToken,
   http.Client? httpClient,
 }) async {
@@ -359,17 +351,11 @@ Future<DesktopOAuthResult> refreshGoogleDesktopToken({
     'refresh_token': refreshToken,
     'grant_type': 'refresh_token',
   };
-  final hasProxy =
-      (tokenProxyUrl ?? AppOAuthConfig.oauthTokenProxyUrl).trim().isNotEmpty;
-  if (!hasProxy && clientSecret != null && clientSecret.isNotEmpty) {
+  if (clientSecret != null && clientSecret.isNotEmpty) {
     body['client_secret'] = clientSecret;
   }
 
-  final response = await _postTokenWithRetry(
-    body,
-    tokenProxyUrl: tokenProxyUrl,
-    httpClient: httpClient,
-  );
+  final response = await _postTokenWithRetry(body, httpClient: httpClient);
   final decoded = jsonDecode(response.body) as Map<String, dynamic>;
   if (response.statusCode != 200) {
     AppLogger.instance.error(

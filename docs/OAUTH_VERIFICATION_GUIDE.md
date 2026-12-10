@@ -19,30 +19,17 @@ Google requires live public URLs on a domain you own or control:
 
 ---
 
-## Step 2: Deploy the Public OAuth Broker (No Client Secret in Public Builds!)
+## Step 2: Build Release Versions
 
-Never put a Desktop `client_secret` inside a public Windows `.exe` or Android `.apk` you give to other people.
-Instead, Trackly includes a tiny 60-line auth broker ([deploy/cloudflare_oauth_worker.js](../deploy/cloudflare_oauth_worker.js)) that keeps `client_secret` encrypted on Cloudflare:
+Trackly signs in with a Google **Desktop app** OAuth client and PKCE, and talks to Google's token endpoint directly. There is no server of our own in between.
+Google treats a Desktop app's client secret as non-confidential (it cannot be kept secret inside an installed app), so it is fine for it to ship in the build; PKCE is what protects each sign-in.
 
-1. Create a free [Cloudflare Workers](https://workers.cloudflare.com/) Worker (e.g., `trackly-oauth-broker`).
-2. Paste the contents of `deploy/cloudflare_oauth_worker.js` and deploy it.
-3. In the Worker's **Settings → Variables & Secrets**, add:
-   - `GOOGLE_CLIENT_ID` = your Google Desktop OAuth Client ID
-   - `GOOGLE_CLIENT_SECRET` *(Secret)* = your Google Desktop OAuth Client Secret
-4. Build public releases with **only** your Client ID + Worker URL + Legal URLs (zero `client_secret` in the app!):
+Build public releases with your Client ID, Client Secret and the legal page URLs. Keep the values in the gitignored `secrets/dart_defines.json` and never commit them:
    ```powershell
-   flutter build windows --release `
-     --dart-define=TRACKLY_GOOGLE_CLIENT_ID="YOUR_CLIENT_ID.apps.googleusercontent.com" `
-     --dart-define=TRACKLY_OAUTH_PROXY_URL="https://trackly-oauth-broker.your-subdomain.workers.dev/token" `
-     --dart-define=TRACKLY_PRIVACY_URL="https://<user>.github.io/<repo>/privacy.html" `
-     --dart-define=TRACKLY_TERMS_URL="https://<user>.github.io/<repo>/terms.html"
-
-   flutter build apk --release `
-     --dart-define=TRACKLY_GOOGLE_CLIENT_ID="YOUR_CLIENT_ID.apps.googleusercontent.com" `
-     --dart-define=TRACKLY_OAUTH_PROXY_URL="https://trackly-oauth-broker.your-subdomain.workers.dev/token" `
-     --dart-define=TRACKLY_PRIVACY_URL="https://<user>.github.io/<repo>/privacy.html" `
-     --dart-define=TRACKLY_TERMS_URL="https://<user>.github.io/<repo>/terms.html"
+   flutter build windows --release --dart-define-from-file=secrets/dart_defines.json
+   flutter build apk --release --dart-define-from-file=secrets/dart_defines.json
    ```
+   The file needs `TRACKLY_GOOGLE_CLIENT_ID`, `TRACKLY_GOOGLE_CLIENT_SECRET`, `TRACKLY_PRIVACY_URL` and `TRACKLY_TERMS_URL`.
 
 > Before publishing on Google Play, also generate an Android upload keystore and update signing config in `android/app/build.gradle.kts` (currently set to `debug` signing for local builds).
 

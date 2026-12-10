@@ -17,7 +17,6 @@ class DesktopOAuthResult {
 Future<DesktopOAuthResult> signInWithGoogleDesktop({
   required String clientId,
   String? clientSecret,
-  String? tokenProxyUrl,
   required List<String> scopes,
 }) {
   throw UnsupportedError('Desktop OAuth loopback is only supported on desktop.');
@@ -26,7 +25,6 @@ Future<DesktopOAuthResult> signInWithGoogleDesktop({
 Future<DesktopOAuthResult> refreshGoogleDesktopToken({
   required String clientId,
   String? clientSecret,
-  String? tokenProxyUrl,
   required String refreshToken,
   http.Client? httpClient,
 }) {
