@@ -503,6 +503,7 @@ class TracklyController extends ChangeNotifier {
     }
 
     isScanning = true;
+    AppLogger.instance.diag('Scan STARTED (provider ${selectedProvider.name})');
     isStoppingScan = false;
     _scanCancelRequested = false;
     errorMessage = null;
@@ -550,6 +551,12 @@ class TracklyController extends ChangeNotifier {
         copilotEndpoint: copilotEndpoint,
         isCancelled: () => _scanCancelRequested,
         onProgress: (progress) {
+          final msg = progress.message;
+          if (msg != scanProgress?.message) {
+            AppLogger.instance.diag(
+                'Scan: $msg (checked ${progress.totalListed}, AI ${progress.analyzedWithAi}, '
+                '+${progress.jobsAdded}/~${progress.jobsUpdated})');
+          }
           scanProgress = progress;
           _notifyProgress();
         },
@@ -650,6 +657,7 @@ class TracklyController extends ChangeNotifier {
     } finally {
       await _setKeepScreenOn(false);
       isScanning = false;
+      AppLogger.instance.diag('Scan ENDED (error=${errorMessage != null}, status=${statusMessage ?? '-'})');
       isStoppingScan = false;
       _scanCancelRequested = false;
       scanProgress = null;

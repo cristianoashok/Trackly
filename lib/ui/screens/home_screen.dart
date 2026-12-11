@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/job_application.dart';
+import '../../services/app_logger.dart';
 import '../../services/job_scanner_service.dart';
 import '../../state/trackly_controller.dart';
 import '../theme/trackly_theme.dart';
@@ -66,6 +67,9 @@ class _HomeScreenState extends State<HomeScreen> {
   // even when sign-in restores jobs from Drive midway.
   bool? _onboarding;
   bool _dockUpdatePending = false;
+  // Diagnostics: last logged screen state / Next up contents.
+  String? _diagState;
+  String? _diagNextUp;
   // Jobs whose entrance animation has already played. A row animates in only
   // the first time it appears, so re-sorting during a scan never makes rows
   // fade out and back in (which looked like flicker).
@@ -116,6 +120,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (_dockUpdatePending) return;
     _dockUpdatePending = true;
+    AppLogger.instance.diag(
+        'Dock change to hidden=$_shouldHideDock deferred to end of frame');
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _dockUpdatePending = false;
       if (mounted && TracklyPrefs.dockHidden.value != _shouldHideDock) {
@@ -423,6 +429,15 @@ class _HomeScreenState extends State<HomeScreen> {
               ctrl.data.scanStartDate == null;
         }
         _syncDock();
+        final diagState = 'initialized=${ctrl.isInitialized} '
+            'signedIn=${ctrl.user != null} jobs=${allJobs.length} '
+            'onboarding=$_onboarding scanning=${ctrl.isScanning} '
+            'scanExpanded=$_scanExpanded finishScreen=${_finish != null} '
+            'dockShouldHide=$_shouldHideDock dockHidden=${TracklyPrefs.dockHidden.value}';
+        if (diagState != _diagState) {
+          _diagState = diagState;
+          AppLogger.instance.diag('Jobs screen state: $diagState');
+        }
         if (_onboarding == true && !ctrl.isScanning && _finish == null) {
           return OnboardingScreen(
             controller: ctrl,
@@ -562,6 +577,25 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_selectedFilter != null) return j.status == _selectedFilter;
       return true;
     }).toList();
+    final diagNextUp = () {
+      final actionable = allJobs
+          .where((j) =>
+              j.status == JobStatus.test || j.status == JobStatus.interview)
+          .map((j) =>
+              '${j.company}[${j.status.name}, deadline=${j.nextDeadline?.toIso8601String() ?? 'none'}, '
+              'updated=${j.lastUpdated.toIso8601String()}]')
+          .join('; ');
+      return 'shown=${upcoming.length} '
+          'visible=${upcoming.isNotEmpty && _searchQuery.trim().isEmpty} '
+          'filter=${_priorityOnly ? 'priority' : _selectedFilter?.name ?? 'all'} '
+          'searching=${_searchQuery.trim().isNotEmpty} '
+          'items=[${upcoming.map((j) => j.company).join(', ')}] '
+          'tests/interviews in data: $actionable';
+    }();
+    if (diagNextUp != _diagNextUp) {
+      _diagNextUp = diagNextUp;
+      AppLogger.instance.diag('Next up: $diagNextUp');
+    }
     final header = <Widget>[
       _buildPipeline(allJobs),
       if (upcoming.isNotEmpty && _searchQuery.trim().isEmpty)

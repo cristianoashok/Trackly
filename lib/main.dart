@@ -5,12 +5,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'services/app_logger.dart';
 import 'state/trackly_controller.dart';
+import 'ui/diagnostics.dart';
 import 'ui/screens/main_shell.dart';
 import 'ui/theme/trackly_theme.dart';
 import 'ui/widgets/nocturne_widgets.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Diagnostics first: load earlier sessions' log and start recording
+  // before anything else (even before sign-in).
+  await AppLogger.instance.init();
+  Diagnostics.start();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -125,6 +130,7 @@ class _TracklyAppState extends State<TracklyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorObservers: [DiagnosticsNavigatorObserver()],
       title: 'Trackly',
       debugShowCheckedModeBanner: false,
       theme: TracklyTheme.light(),
