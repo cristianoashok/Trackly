@@ -10,19 +10,33 @@ Future<File> _getStoreFile() async {
   return File('${dir.path}${Platform.pathSeparator}trackly_store.json');
 }
 
+Future<Map<String, dynamic>?> _readJson(File file) async {
+  try {
+    if (!await file.exists()) return null;
+    final raw = await file.readAsString();
+    if (raw.trim().isEmpty) return null;
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) return decoded;
+  } catch (_) {}
+  return null;
+}
+
 Future<Map<String, dynamic>> readLocalStore() async {
   try {
     final file = await _getStoreFile();
-    if (!await file.exists()) return {};
-    final raw = await file.readAsString();
-    if (raw.trim().isEmpty) return {};
-    final decoded = jsonDecode(raw);
-    if (decoded is Map<String, dynamic>) return decoded;
+    // If the app was killed mid-save, the finished temp copy is the good one.
+    return await _readJson(file) ??
+        await _readJson(File('${file.path}.tmp')) ??
+        {};
   } catch (_) {}
   return {};
 }
 
+/// Writes the whole store to a temp file first, then swaps it in, so a crash
+/// or a second writer can never leave a half-written (unreadable) file.
 Future<void> writeLocalStore(Map<String, dynamic> data) async {
   final file = await _getStoreFile();
-  await file.writeAsString(jsonEncode(data), flush: true);
+  final tmp = File('${file.path}.tmp');
+  await tmp.writeAsString(jsonEncode(data), flush: true);
+  await tmp.rename(file.path);
 }

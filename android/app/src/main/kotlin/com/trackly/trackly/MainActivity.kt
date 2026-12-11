@@ -33,6 +33,20 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        // Back on the Jobs tab sends Trackly to the background (like Home)
+        // instead of closing it, so it reopens exactly where the user was.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "trackly/app",
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "moveToBack") {
+                moveTaskToBack(true)
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "trackly/signin_keepalive",

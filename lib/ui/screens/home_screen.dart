@@ -65,6 +65,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // even when sign-in restores jobs from Drive midway.
   bool? _onboarding;
   bool _dockUpdatePending = false;
+  // Jobs whose entrance animation has already played. A row animates in only
+  // the first time it appears, so re-sorting during a scan never makes rows
+  // fade out and back in (which looked like flicker).
+  final Set<String> _enteredJobIds = {};
   bool _wantDockHidden = false;
 
   @override
@@ -719,7 +723,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return LayoutBuilder(
       builder: (context, c) {
         const gap = 4.0;
-        final avail = c.maxWidth - gap * (present.length - 1);
+        final avail =
+            math.max(0.0, c.maxWidth - gap * (present.length - 1));
         final total = allJobs.length;
         final raw = [
           for (final s in present)
@@ -727,7 +732,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 avail * allJobs.where((j) => j.status == s).length / total),
         ];
         final sum = raw.fold<double>(0, (a, b) => a + b);
-        final widths = [for (final w in raw) w * avail / sum];
+        final widths = [
+          for (final w in raw) sum <= 0 ? 0.0 : math.max(0.0, w * avail / sum),
+        ];
         return SizedBox(
           height: 28,
           child: Row(
@@ -1172,12 +1179,14 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
-    if (index >= 8 || TracklyMotion.off(context)) {
-      return KeyedSubtree(key: ValueKey('job_${job.id}'), child: row);
-    }
+    final firstAppearance = _enteredJobIds.add(job.id);
     return GlassEntrance(
       key: ValueKey('job_${job.id}'),
       index: index,
+      animate: firstAppearance &&
+          index < 8 &&
+          !widget.controller.isScanning &&
+          !TracklyMotion.off(context),
       child: row,
     );
   }

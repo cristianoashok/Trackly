@@ -513,7 +513,7 @@ Body: ${email.bodyText}
   }) async {
     final requestBody = jsonEncode(payload);
     late http.Response response;
-    const maxAttempts = 4;
+    const maxAttempts = 6;
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -561,26 +561,45 @@ Body: ${email.bodyText}
         );
       }
 
+      final status = response.statusCode;
       final lowerBody = response.body.toLowerCase();
-      if (response.statusCode == 402 ||
+      final isRateLimit = status == 429;
+      final isBusy = status == 500 || status == 502 || status == 503 || status == 504;
+
+      // Real billing problems only. Gemini's ordinary free-tier "too many
+      // requests" (429) message also mentions "plan and billing details", so a
+      // 429 is only treated as billing when it says the account has no credit.
+      final outOfCredit = status == 402 ||
           lowerBody.contains('insufficient_quota') ||
           lowerBody.contains('credit balance is too low') ||
-          lowerBody.contains('billing')) {
+          (!isRateLimit && !isBusy && lowerBody.contains('billing'));
+      if (outOfCredit) {
         AppLogger.instance.error(
           LogCategory.ai,
-          '${provider.displayName} billing/quota error (${response.statusCode}): ${response.body}',
+          '${provider.displayName} billing/quota error ($status): ${response.body}',
         );
         throw AiConfigurationException(
           '${provider.displayName} API credits or quota are exhausted. Check billing or switch AI provider in Settings.',
         );
       }
 
-      if ((response.statusCode == 429 || response.statusCode == 503) &&
-          attempt < maxAttempts) {
-        final wait = initialRetryDelay * (attempt * 2);
+      if (isRateLimit && _isDailyLimit(lowerBody)) {
         AppLogger.instance.warn(
           LogCategory.ai,
-          '${provider.displayName} rate-limited (${response.statusCode}); retrying in ${wait.inSeconds}s...',
+          '${provider.displayName} daily limit reached ($status): ${response.body}',
+        );
+        throw AiRateLimitException(
+          '${provider.displayName} daily free limit reached. Your progress is saved; '
+          'tap Scan again tomorrow to finish, or add another AI provider in Settings.',
+        );
+      }
+
+      if ((isRateLimit || isBusy) && attempt < maxAttempts) {
+        final wait = _retryWait(response, attempt);
+        AppLogger.instance.warn(
+          LogCategory.ai,
+          '${provider.displayName} ${isRateLimit ? 'rate-limited' : 'busy'} ($status); '
+          'waiting ${wait.inSeconds}s before retry $attempt/${maxAttempts - 1}...',
         );
         if (wait > Duration.zero) await Future<void>.delayed(wait);
         continue;
@@ -589,17 +608,41 @@ Body: ${email.bodyText}
       break;
     }
 
-    if (response.statusCode == 429 || response.statusCode == 503) {
+    final status = response.statusCode;
+    if (status == 429 || status == 500 || status == 502 || status == 503 || status == 504) {
       AppLogger.instance.error(
         LogCategory.ai,
-        '${provider.displayName} rate limit exhausted (${response.statusCode}): ${response.body}',
+        '${provider.displayName} still unavailable after retries ($status): ${response.body}',
       );
       throw AiRateLimitException(
-        '${provider.displayName} API rate limit reached (${response.statusCode}). Wait ~30 seconds and tap Scan again.',
+        status == 429
+            ? '${provider.displayName} is limiting requests right now. Your progress is saved; wait a minute and tap Scan again.'
+            : '${provider.displayName} is busy right now ($status). Your progress is saved; wait a minute and tap Scan again.',
       );
     }
 
     return response;
+  }
+
+  /// A per-day quota (as opposed to per-minute) will not clear by waiting.
+  static bool _isDailyLimit(String lowerBody) =>
+      lowerBody.contains('perday') || lowerBody.contains('per day');
+
+  /// How long to wait before retrying: the provider's own hint when it gives
+  /// one (Retry-After header or Gemini's "retryDelay": "37s"), otherwise a
+  /// growing back-off. Never more than 65 seconds.
+  Duration _retryWait(http.Response response, int attempt) {
+    Duration? hint;
+    final header = response.headers['retry-after'];
+    final headerSecs = header == null ? null : int.tryParse(header.trim());
+    if (headerSecs != null) hint = Duration(seconds: headerSecs);
+    final m = RegExp(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"').firstMatch(response.body);
+    if (m != null) {
+      hint = Duration(milliseconds: (double.parse(m.group(1)!) * 1000).round());
+    }
+    final fallback = initialRetryDelay * (5 * attempt);
+    final wait = hint != null ? hint + const Duration(seconds: 1) : fallback;
+    return wait > const Duration(seconds: 65) ? const Duration(seconds: 65) : wait;
   }
 
   Future<Map<String, AiEmailClassification>> _classifyBatchWithGemini({

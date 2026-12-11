@@ -231,10 +231,15 @@ class GlassEntrance extends StatefulWidget {
   final Widget child;
   final int index;
 
+  /// When false the child simply appears (no fade/slide). Lets a list keep
+  /// the same widget type for every row, so rows keep their state.
+  final bool animate;
+
   const GlassEntrance({
     super.key,
     required this.child,
     this.index = 0,
+    this.animate = true,
   });
 
   @override
@@ -267,7 +272,11 @@ class _GlassEntranceState extends State<GlassEntrance>
       end: Offset.zero,
     ).animate(curved);
 
-    _controller.forward();
+    if (widget.animate) {
+      _controller.forward();
+    } else {
+      _controller.value = 1;
+    }
   }
 
   @override

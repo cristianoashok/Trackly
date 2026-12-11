@@ -36,6 +36,18 @@ class SettingsService {
     await writeLocalStore(map);
   }
 
+  // Every change is read-modify-write on one shared map and one file. Running
+  // two at once could drop one of them or interleave two file writes (which
+  // corrupts the file and silently signs the user out), so changes run one
+  // at a time, in order.
+  Future<void> _queue = Future<void>.value();
+
+  Future<void> _locked(Future<void> Function() change) {
+    final run = _queue.then((_) => change());
+    _queue = run.catchError((Object _) {});
+    return run;
+  }
+
   Future<TracklyCloudData> loadCloudData() async {
     final map = await _loadMap();
     final raw = map[_keyCloudData];
@@ -48,9 +60,11 @@ class SettingsService {
   }
 
   Future<void> saveCloudData(TracklyCloudData data) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyCloudData] = data.toJson();
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyCloudData] = data.toJson();
+      await _saveMap(map);
+    });
   }
 
   Future<AiProviderType> loadSelectedAiProvider() async {
@@ -59,9 +73,11 @@ class SettingsService {
   }
 
   Future<void> saveSelectedAiProvider(AiProviderType provider) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyAiProvider] = provider.name;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyAiProvider] = provider.name;
+      await _saveMap(map);
+    });
   }
 
   Future<String> loadApiKey(AiProviderType provider) async {
@@ -74,13 +90,15 @@ class SettingsService {
   }
 
   Future<void> saveApiKey(AiProviderType provider, String key) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    final existing = map[_keyApiKeys] is Map<String, dynamic>
-        ? Map<String, dynamic>.from(map[_keyApiKeys] as Map<String, dynamic>)
-        : <String, dynamic>{};
-    existing[provider.name] = key.trim();
-    map[_keyApiKeys] = existing;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      final existing = map[_keyApiKeys] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(map[_keyApiKeys] as Map<String, dynamic>)
+          : <String, dynamic>{};
+      existing[provider.name] = key.trim();
+      map[_keyApiKeys] = existing;
+      await _saveMap(map);
+    });
   }
 
   static const defaultCopilotEndpoint =
@@ -97,9 +115,11 @@ class SettingsService {
   }
 
   Future<void> saveCopilotEndpoint(String endpoint) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyCopilotEndpoint] = endpoint.trim();
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyCopilotEndpoint] = endpoint.trim();
+      await _saveMap(map);
+    });
   }
 
   Future<String> loadGoogleClientId() async {
@@ -108,9 +128,11 @@ class SettingsService {
   }
 
   Future<void> saveGoogleClientId(String clientId) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyGoogleClientId] = clientId.trim();
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyGoogleClientId] = clientId.trim();
+      await _saveMap(map);
+    });
   }
 
   Future<String> loadGoogleClientSecret() async {
@@ -119,9 +141,11 @@ class SettingsService {
   }
 
   Future<void> saveGoogleClientSecret(String clientSecret) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyGoogleClientSecret] = clientSecret.trim();
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyGoogleClientSecret] = clientSecret.trim();
+      await _saveMap(map);
+    });
   }
 
   Future<String?> loadDriveFileId() async {
@@ -130,13 +154,15 @@ class SettingsService {
   }
 
   Future<void> saveDriveFileId(String? fileId) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    if (fileId == null || fileId.isEmpty) {
-      map.remove(_keyDriveFileId);
-    } else {
-      map[_keyDriveFileId] = fileId;
-    }
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      if (fileId == null || fileId.isEmpty) {
+        map.remove(_keyDriveFileId);
+      } else {
+        map[_keyDriveFileId] = fileId;
+      }
+      await _saveMap(map);
+    });
   }
 
   Future<({
@@ -164,26 +190,30 @@ class SettingsService {
     String? email,
     String? name,
   }) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyAccessToken] = accessToken;
-    if (refreshToken != null && refreshToken.isNotEmpty) {
-      map[_keyRefreshToken] = refreshToken;
-    }
-    map[_keyTokenExpiry] = expiry.toUtc().toIso8601String();
-    if (email != null) map[_keyUserEmail] = email;
-    if (name != null) map[_keyUserName] = name;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyAccessToken] = accessToken;
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        map[_keyRefreshToken] = refreshToken;
+      }
+      map[_keyTokenExpiry] = expiry.toUtc().toIso8601String();
+      if (email != null) map[_keyUserEmail] = email;
+      if (name != null) map[_keyUserName] = name;
+      await _saveMap(map);
+    });
   }
 
   Future<void> clearOAuthSession() async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map.remove(_keyAccessToken);
-    map.remove(_keyRefreshToken);
-    map.remove(_keyTokenExpiry);
-    map.remove(_keyUserEmail);
-    map.remove(_keyUserName);
-    map.remove(_keyDriveFileId);
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map.remove(_keyAccessToken);
+      map.remove(_keyRefreshToken);
+      map.remove(_keyTokenExpiry);
+      map.remove(_keyUserEmail);
+      map.remove(_keyUserName);
+      map.remove(_keyDriveFileId);
+      await _saveMap(map);
+    });
   }
 
   Future<bool> loadDeepLoggingEnabled() async {
@@ -192,9 +222,11 @@ class SettingsService {
   }
 
   Future<void> saveDeepLoggingEnabled(bool enabled) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyDeepLogging] = enabled;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyDeepLogging] = enabled;
+      await _saveMap(map);
+    });
   }
 
   /// AI providers the user has agreed to send candidate job emails to.
@@ -210,9 +242,11 @@ class SettingsService {
   }
 
   Future<void> saveAiNoticeAccepted(Set<AiProviderType> providers) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyAiNoticeAccepted] = providers.map((p) => p.name).toList();
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyAiNoticeAccepted] = providers.map((p) => p.name).toList();
+      await _saveMap(map);
+    });
   }
 
   Future<bool> loadBoardView() async {
@@ -221,9 +255,11 @@ class SettingsService {
   }
 
   Future<void> saveBoardView(bool enabled) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyBoardView] = enabled;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyBoardView] = enabled;
+      await _saveMap(map);
+    });
   }
 
   Future<bool> loadCalmMode() async {
@@ -232,9 +268,11 @@ class SettingsService {
   }
 
   Future<void> saveCalmMode(bool enabled) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyCalmMode] = enabled;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyCalmMode] = enabled;
+      await _saveMap(map);
+    });
   }
 
   Future<bool> loadAutoScanEnabled() async {
@@ -243,9 +281,11 @@ class SettingsService {
   }
 
   Future<void> saveAutoScanEnabled(bool enabled) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyAutoScanEnabled] = enabled;
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyAutoScanEnabled] = enabled;
+      await _saveMap(map);
+    });
   }
 
   Future<int> loadAutoScanMinutes() async {
@@ -256,8 +296,10 @@ class SettingsService {
   }
 
   Future<void> saveAutoScanMinutes(int minutes) async {
-    final map = Map<String, dynamic>.from(await _loadMap());
-    map[_keyAutoScanMinutes] = minutes.clamp(5, 1440);
-    await _saveMap(map);
+    return _locked(() async {
+      final map = Map<String, dynamic>.from(await _loadMap());
+      map[_keyAutoScanMinutes] = minutes.clamp(5, 1440);
+      await _saveMap(map);
+    });
   }
 }

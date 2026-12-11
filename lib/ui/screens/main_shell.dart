@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/trackly_controller.dart';
@@ -18,6 +20,20 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  static bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Android: Back on the Jobs tab keeps Trackly running in the background
+  /// (like pressing Home) instead of closing it, so it never restarts into
+  /// onboarding or loses its place.
+  Future<void> _sendToBackground() async {
+    try {
+      await const MethodChannel('trackly/app').invokeMethod<void>('moveToBack');
+    } catch (_) {
+      await SystemNavigator.pop();
+    }
+  }
+
   // Built once, so tab switches never recreate the screens.
   late final List<Widget> _tabs = [
     HomeScreen(controller: widget.controller),
@@ -38,9 +54,14 @@ class _MainShellState extends State<MainShell> {
     return ValueListenableBuilder<int>(
       valueListenable: TracklyPrefs.tab,
       builder: (context, tab, _) => PopScope(
-        canPop: tab == 0,
+        canPop: tab == 0 && !_isAndroid,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) TracklyPrefs.tab.value = 0;
+          if (didPop) return;
+          if (tab != 0) {
+            TracklyPrefs.tab.value = 0;
+          } else {
+            _sendToBackground();
+          }
         },
         child: Scaffold(
           backgroundColor: Colors.black,

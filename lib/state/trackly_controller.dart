@@ -83,6 +83,7 @@ class TracklyController extends ChangeNotifier {
   @override
   void dispose() {
     _autoScanTimer?.cancel();
+    _progressTimer?.cancel();
     super.dispose();
   }
 
@@ -125,6 +126,26 @@ class TracklyController extends ChangeNotifier {
   }
 
   String get activeApiKey => apiKeys[selectedProvider] ?? '';
+
+  // Scan progress arrives for every email; redrawing the whole app that often
+  // makes the screen stutter, so progress repaints at most ~4 times a second.
+  Timer? _progressTimer;
+  DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _notifyProgress() {
+    const gap = Duration(milliseconds: 250);
+    final now = DateTime.now();
+    if (now.difference(_lastProgressNotify) >= gap) {
+      _lastProgressNotify = now;
+      notifyListeners();
+      return;
+    }
+    _progressTimer ??= Timer(gap, () {
+      _progressTimer = null;
+      _lastProgressNotify = DateTime.now();
+      notifyListeners();
+    });
+  }
 
   /// True when a scan would send emails to an AI provider the user has not
   /// yet agreed to (see the AI data notice).
@@ -530,7 +551,7 @@ class TracklyController extends ChangeNotifier {
         isCancelled: () => _scanCancelRequested,
         onProgress: (progress) {
           scanProgress = progress;
-          notifyListeners();
+          _notifyProgress();
         },
         onCheckpoint: (partial) async {
           data = partial;
@@ -599,7 +620,7 @@ class TracklyController extends ChangeNotifier {
         if (isAiRateLimit) {
           statusMessage =
               'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
-              '${selectedProvider.displayName} rate limit paused with ~${e.remainingEmails} left — wait ~30s and tap Scan again.';
+              'About ${e.remainingEmails} emails left. ${e.cause}';
         } else if (isGmailRateLimit) {
           statusMessage =
               'Saved ${e.jobsAdded} added, ${e.jobsUpdated} updated (${e.newlyFingerprinted} checked). '
