@@ -185,6 +185,7 @@ class InsightsScreen extends StatelessWidget {
         children: [
           CountUpText(
             value,
+            id: 'insights_$label',
             style: const TextStyle(
               fontFamily: TracklyTheme.fontDisplay,
               fontSize: 28,

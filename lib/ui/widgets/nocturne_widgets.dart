@@ -1048,17 +1048,28 @@ class CountUpText extends StatelessWidget {
   final TextStyle style;
   final String suffix;
 
+  /// Identifies this number across rebuilds. It counts up from 0 only the
+  /// first time; when the widget is rebuilt later (e.g. scrolled back into
+  /// view) it starts from the value it last showed, so it never replays.
+  final String? id;
+
+  static final Map<String, double> _lastShown = {};
+
   const CountUpText(
     this.value, {
     super.key,
     required this.style,
     this.suffix = '',
+    this.id,
   });
 
   @override
   Widget build(BuildContext context) {
+    final end = value.toDouble();
+    final begin = id == null ? 0.0 : (_lastShown[id!] ?? 0.0);
+    if (id != null) _lastShown[id!] = end;
     return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: value.toDouble()),
+      tween: Tween<double>(begin: begin, end: end),
       duration: TracklyMotion.d(context, const Duration(milliseconds: 1100)),
       curve: Curves.easeOutCubic,
       builder: (_, v, _) => Text('${v.round()}$suffix', style: style),

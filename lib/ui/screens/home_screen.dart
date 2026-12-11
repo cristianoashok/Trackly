@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -69,7 +70,6 @@ class _HomeScreenState extends State<HomeScreen> {
   // the first time it appears, so re-sorting during a scan never makes rows
   // fade out and back in (which looked like flicker).
   final Set<String> _enteredJobIds = {};
-  bool _wantDockHidden = false;
 
   @override
   void initState() {
@@ -91,6 +91,40 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  /// The dock hides while a full-screen flow (onboarding, expanded scan,
+  /// "Scan complete") covers the Jobs screen.
+  bool get _shouldHideDock {
+    final ctrl = widget.controller;
+    return (_onboarding == true && !ctrl.isScanning && _finish == null) ||
+        (ctrl.isScanning && _scanExpanded) ||
+        _finish != null;
+  }
+
+  /// Brings the shared dock in line with this screen's current state. During
+  /// a build it waits for the end of the frame (a frame is requested so it
+  /// never waits for a later one) and re-checks the state at that moment, so
+  /// the dock can never be left showing an earlier state.
+  void _syncDock() {
+    if (!mounted || TracklyPrefs.dockHidden.value == _shouldHideDock) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    final midFrame = phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.transientCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks;
+    if (!midFrame) {
+      TracklyPrefs.dockHidden.value = _shouldHideDock;
+      return;
+    }
+    if (_dockUpdatePending) return;
+    _dockUpdatePending = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _dockUpdatePending = false;
+      if (mounted && TracklyPrefs.dockHidden.value != _shouldHideDock) {
+        TracklyPrefs.dockHidden.value = _shouldHideDock;
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
   void _onControllerChanged() {
     final ctrl = widget.controller;
     if (ctrl.scanProgress != null) _lastProgress = ctrl.scanProgress;
@@ -106,6 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
     _wasScanning = ctrl.isScanning;
+    _syncDock();
 
     // Status messages no longer sit as a banner on the Jobs screen: after a
     // scan they appear on the "Scan complete" screen, otherwise as a toast.
@@ -392,19 +427,7 @@ class _HomeScreenState extends State<HomeScreen> {
               allJobs.isEmpty &&
               ctrl.data.scanStartDate == null;
         }
-        final hideDock = (_onboarding == true &&
-                !ctrl.isScanning &&
-                _finish == null) ||
-            (ctrl.isScanning && _scanExpanded) ||
-            _finish != null;
-        if (TracklyPrefs.dockHidden.value != hideDock && !_dockUpdatePending) {
-          _dockUpdatePending = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _dockUpdatePending = false;
-            if (mounted) TracklyPrefs.dockHidden.value = _wantDockHidden;
-          });
-        }
-        _wantDockHidden = hideDock;
+        _syncDock();
         if (_onboarding == true && !ctrl.isScanning && _finish == null) {
           return OnboardingScreen(
             controller: ctrl,
@@ -518,10 +541,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   added: _finish!.$1,
                   updated: _finish!.$2,
                   detail: _finishDetail,
-                  onDone: () => setState(() {
-                    _finish = null;
-                    _finishDetail = null;
-                  }),
+                  onDone: () {
+                    setState(() {
+                      _finish = null;
+                      _finishDetail = null;
+                    });
+                    _syncDock();
+                  },
                 ),
               ),
           ],
@@ -679,6 +705,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               CountUpText(
                 shownCount,
+                id: 'home_total',
                 style: const TextStyle(
                   fontFamily: TracklyTheme.fontDisplay,
                   fontSize: 30,

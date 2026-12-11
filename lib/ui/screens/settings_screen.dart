@@ -868,6 +868,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 6),
           CountUpText(
             count,
+            id: 'settings_fingerprints',
             style: const TextStyle(
               fontFamily: TracklyTheme.fontDisplay,
               fontSize: 28,

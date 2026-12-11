@@ -105,12 +105,21 @@ class ScanRadarScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                v.message,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: TracklyColors.text2),
+              // Fixed two-line height: the message alternates between one and
+              // two lines, and a changing height made the radar resize and
+              // jump (flicker).
+              SizedBox(
+                height: 38,
+                child: Center(
+                  child: Text(
+                    v.message,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13, height: 1.35, color: TracklyColors.text2),
+                  ),
+                ),
               ),
               const SizedBox(height: 16),
               Row(
