@@ -36,7 +36,9 @@ class TracklyColors {
   static const Color warn = Color(0xFFFFB224);
 
   // Glass bars (dock, detail footer, toasts): rgba(8,8,10,.82) + blur 20
-  static const Color glass = Color(0xD108080A);
+  // Solid (no live blur): a backdrop blur over constantly-updating content
+  // flickered on some Android GPUs.
+  static const Color glass = Color(0xF508080A);
   static const double glassBlur = 20;
 
   // Scrims

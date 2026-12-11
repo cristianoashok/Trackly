@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature, ImageFilter, PathMetric;
+import 'dart:ui' show FontFeature, PathMetric;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -1351,12 +1351,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                 liveRegion: true,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(
-                      sigmaX: TracklyColors.glassBlur,
-                      sigmaY: TracklyColors.glassBlur,
-                    ),
-                    child: Container(
+                  child: Container(
                       padding: const EdgeInsets.fromLTRB(10, 10, 16, 10),
                       decoration: BoxDecoration(
                         color: TracklyColors.glass,
@@ -1398,7 +1393,6 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                         ],
                       ),
                     ),
-                  ),
                 ),
               ),
             ),
@@ -1435,12 +1429,7 @@ class NocturneDock extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(34, 0, 34, 14 + bottom),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(34),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: TracklyColors.glassBlur,
-            sigmaY: TracklyColors.glassBlur,
-          ),
-          child: Container(
+        child: Container(
             height: 64,
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
@@ -1512,7 +1501,6 @@ class NocturneDock extends StatelessWidget {
               },
             ),
           ),
-        ),
       ),
     );
   }

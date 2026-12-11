@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 
 import '../models/ai_provider.dart';
@@ -1242,6 +1243,61 @@ Body: ${email.bodyText}
   /// Deterministically extracts meeting/assessment links, applicant portal URLs,
   /// human recruiter contacts, and relative deadlines so all AI providers &
   /// Basic Mode surface actionable details reliably without hallucinating links.
+  static const _monthNames = {
+    'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+    'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+  };
+
+  /// Finds the earliest date written in [text] (e.g. "by Saturday, December
+  /// 12 at 11:59 PM", "Dec 12, 2026", "12/12") that falls between the day the
+  /// email arrived and 60 days later. Without a time, 11:59 PM is assumed.
+  static DateTime? findDeadlineInText(String text, DateTime sent) {
+    final lower = text.toLowerCase();
+    final earliest = DateTime(sent.year, sent.month, sent.day);
+    final latest = sent.add(const Duration(days: 60));
+    final candidates = <DateTime>[];
+
+    DateTime? build(int month, int day, int? year, int end) {
+      if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+      var hour = 23, minute = 59;
+      final tail = lower.substring(end, math.min(lower.length, end + 40));
+      final t = RegExp(r'(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)')
+          .firstMatch(tail);
+      if (t != null) {
+        hour = int.parse(t.group(1)!) % 12;
+        minute = int.tryParse(t.group(2) ?? '') ?? 0;
+        if (t.group(3)!.startsWith('p')) hour += 12;
+      }
+      final y = year == null ? sent.year : (year < 100 ? 2000 + year : year);
+      var date = DateTime(y, month, day, hour, minute);
+      if (date.month != month) return null; // e.g. Feb 31
+      if (year == null && date.isBefore(earliest)) {
+        date = DateTime(y + 1, month, day, hour, minute);
+      }
+      return date;
+    }
+
+    final named = RegExp(
+      r'\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(\d{4}))?',
+    );
+    for (final m in named.allMatches(lower)) {
+      final d = build(_monthNames[m.group(1)]!, int.parse(m.group(2)!),
+          int.tryParse(m.group(3) ?? ''), m.end);
+      if (d != null) candidates.add(d);
+    }
+    final numeric = RegExp(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b');
+    for (final m in numeric.allMatches(lower)) {
+      final d = build(int.parse(m.group(1)!), int.parse(m.group(2)!),
+          int.tryParse(m.group(3) ?? ''), m.end);
+      if (d != null) candidates.add(d);
+    }
+
+    candidates.removeWhere((d) => d.isBefore(earliest) || d.isAfter(latest));
+    if (candidates.isEmpty) return null;
+    candidates.sort();
+    return candidates.first;
+  }
+
   static AiEmailClassification enrichWithEmailDetails(
     AiEmailClassification base,
     GmailMessageData email,
@@ -1343,6 +1399,36 @@ Body: ${email.bodyText}
 
     DateTime? detectedDeadline = base.nextDeadline;
     String? detectedDeadlineLabel = base.deadlineLabel;
+    final isAction =
+        base.status == JobStatus.test || base.status == JobStatus.interview;
+
+    // A date written without a year ("Saturday, Dec 12") is sometimes given
+    // the wrong year by the AI, which puts it in the past and hides it.
+    if (detectedDeadline != null) {
+      final sent = email.receivedAt;
+      final d = detectedDeadline;
+      if (d.isBefore(sent.subtract(const Duration(days: 1)))) {
+        var fixed = DateTime(sent.year, d.month, d.day, d.hour, d.minute);
+        if (fixed.isBefore(sent.subtract(const Duration(days: 1)))) {
+          fixed = DateTime(sent.year + 1, d.month, d.day, d.hour, d.minute);
+        }
+        detectedDeadline =
+            fixed.difference(sent).inDays <= 120 ? fixed : null;
+      }
+    }
+
+    // The AI found no date: look for one written in the email itself.
+    if (detectedDeadline == null && isAction) {
+      final found = findDeadlineInText(
+        '${email.subject}\n${email.bodyText}',
+        email.receivedAt,
+      );
+      if (found != null) {
+        detectedDeadline = found;
+        detectedDeadlineLabel ??=
+            base.status == JobStatus.test ? 'Assessment due' : 'Interview';
+      }
+    }
 
     if (detectedDeadline == null &&
         (base.status == JobStatus.test || base.status == JobStatus.interview)) {

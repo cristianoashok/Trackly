@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -210,7 +209,11 @@ class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    TracklyMotion.off(context) ? _c.stop() : _c.repeat();
+    if (TracklyMotion.off(context)) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
   }
 
   @override
@@ -349,12 +352,7 @@ class ScanMiniPill extends StatelessWidget {
       type: MaterialType.transparency,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(TracklyTheme.pillRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: TracklyColors.glassBlur,
-            sigmaY: TracklyColors.glassBlur,
-          ),
-          child: Container(
+        child: Container(
             height: 48,
             padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
             decoration: BoxDecoration(
@@ -397,7 +395,6 @@ class ScanMiniPill extends StatelessWidget {
               ],
             ),
           ),
-        ),
       ),
     );
   }

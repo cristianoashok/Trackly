@@ -407,11 +407,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  bool get _filtering =>
-      _priorityOnly ||
-      _selectedFilter != null ||
-      _searchQuery.trim().isNotEmpty;
-
   // ------------------------------------------------------------------ build
 
   @override
@@ -560,10 +555,17 @@ class _HomeScreenState extends State<HomeScreen> {
     List<JobApplication> allJobs,
     List<JobApplication> filteredJobs,
   ) {
-    final upcoming = _upcoming(allJobs);
+    // Next up follows the status chips (e.g. "Test" shows only tests); it is
+    // hidden only while searching.
+    final upcoming = _upcoming(allJobs).where((j) {
+      if (_priorityOnly) return j.isPriority;
+      if (_selectedFilter != null) return j.status == _selectedFilter;
+      return true;
+    }).toList();
     final header = <Widget>[
       _buildPipeline(allJobs),
-      if (upcoming.isNotEmpty && !_filtering) _buildNextUp(upcoming),
+      if (upcoming.isNotEmpty && _searchQuery.trim().isEmpty)
+        _buildNextUp(upcoming),
       _buildSearchAndFilters(allJobs),
     ];
 
@@ -808,16 +810,28 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // --------------------------------------------------------------- next up
 
+  /// Everything that needs action: jobs with a future deadline (soonest
+  /// first), then recent tests and interviews whose email gave no date.
   List<JobApplication> _upcoming(List<JobApplication> jobs) {
-    final now = DateTime.now().subtract(const Duration(hours: 1));
-    final list = jobs
-        .where((j) =>
-            j.nextDeadline != null &&
-            j.nextDeadline!.isAfter(now) &&
-            j.status != JobStatus.rejected)
-        .toList()
-      ..sort((a, b) => a.nextDeadline!.compareTo(b.nextDeadline!));
-    return list;
+    final now = DateTime.now();
+    final cutoff = now.subtract(const Duration(hours: 1));
+    final recent = now.subtract(const Duration(days: 21));
+    final dated = <JobApplication>[];
+    final undated = <JobApplication>[];
+    for (final j in jobs) {
+      if (j.status == JobStatus.rejected) continue;
+      final d = j.nextDeadline;
+      if (d != null && d.isAfter(cutoff)) {
+        dated.add(j);
+      } else if ((j.status == JobStatus.test ||
+              j.status == JobStatus.interview) &&
+          j.lastUpdated.isAfter(recent)) {
+        undated.add(j);
+      }
+    }
+    dated.sort((a, b) => a.nextDeadline!.compareTo(b.nextDeadline!));
+    undated.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+    return [...dated, ...undated];
   }
 
   Widget _buildNextUp(List<JobApplication> upcoming) {
@@ -883,8 +897,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildNextUpCard(JobApplication job) {
-    final when = job.nextDeadline!;
+    final d = job.nextDeadline;
+    final when = d != null && d.isAfter(DateTime.now()) ? d : null;
     final label = (job.nextDeadlineLabel ?? '').trim();
+    final fallbackLabel = job.status == JobStatus.test
+        ? 'Assessment'
+        : job.status == JobStatus.interview
+            ? 'Interview'
+            : job.status.label;
     final color = statusColor(job.status);
     return GlassSurface(
       borderRadius: 20,
@@ -905,7 +925,7 @@ class _HomeScreenState extends State<HomeScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  label.isEmpty ? job.status.label : label,
+                  label.isEmpty ? fallbackLabel : label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -926,7 +946,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 Text(
-                  DateFormat('EEE, MMM d · h:mm a').format(when),
+                  when != null
+                      ? DateFormat('EEE, MMM d · h:mm a').format(when)
+                      : 'No date in the email',
                   maxLines: 1,
                   style: kMono.copyWith(fontSize: 11),
                 ),
@@ -938,19 +960,21 @@ class _HomeScreenState extends State<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Semantics(
-                label: countdownSemantics(when),
-                excludeSemantics: true,
-                child: Text(
-                  formatCountdown(when),
-                  style: kMono.copyWith(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: TracklyColors.text,
+              if (when != null) ...[
+                Semantics(
+                  label: countdownSemantics(when),
+                  excludeSemantics: true,
+                  child: Text(
+                    formatCountdown(when),
+                    style: kMono.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: TracklyColors.text,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
+                const SizedBox(height: 6),
+              ],
               NocturneButton(
                 label: 'Open',
                 height: 32,
