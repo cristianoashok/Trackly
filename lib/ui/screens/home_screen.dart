@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
@@ -55,13 +56,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final _nextUpController = PageController(viewportFraction: 0.86);
   int _nextUpPage = 0;
 
-  // Scan visuals.
-  bool _scanExpanded = false;
+  // Scan visuals: a single pill at the top (no full-screen scan screens).
   bool _userScan = false;
   bool _wasScanning = false;
   ScanProgress? _lastProgress;
   (int, int)? _finish;
-  String? _finishDetail;
+  Timer? _finishTimer;
   String? _lastStatus;
   // Decided once at startup; stays on until the user finishes or skips it,
   // even when sign-in restores jobs from Drive midway.
@@ -92,16 +92,21 @@ class _HomeScreenState extends State<HomeScreen> {
     TracklyPrefs.boardView.removeListener(_onPrefsChanged);
     _searchController.dispose();
     _nextUpController.dispose();
+    _finishTimer?.cancel();
     super.dispose();
   }
 
-  /// The dock hides while a full-screen flow (onboarding, expanded scan,
-  /// "Scan complete") covers the Jobs screen.
+  /// The dock hides only while onboarding covers the Jobs screen. Scanning
+  /// is shown as a small pill, so the dock stays put during and after a scan.
   bool get _shouldHideDock {
     final ctrl = widget.controller;
-    return (_onboarding == true && !ctrl.isScanning && _finish == null) ||
-        (ctrl.isScanning && _scanExpanded) ||
-        _finish != null;
+    return _onboarding == true && !ctrl.isScanning;
+  }
+
+  void _dismissFinish() {
+    _finishTimer?.cancel();
+    _finishTimer = null;
+    if (mounted && _finish != null) setState(() => _finish = null);
   }
 
   /// Brings the shared dock in line with this screen's current state. During
@@ -139,24 +144,23 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         if (_userScan) {
           _finish = (p?.jobsAdded ?? 0, p?.jobsUpdated ?? 0);
-          _finishDetail = ctrl.statusMessage;
+          _finishTimer?.cancel();
+          _finishTimer =
+              Timer(const Duration(seconds: 5), _dismissFinish);
         }
         _userScan = false;
-        _scanExpanded = false;
       });
     }
     _wasScanning = ctrl.isScanning;
     _syncDock();
 
-    // Status messages no longer sit as a banner on the Jobs screen: after a
-    // scan they appear on the "Scan complete" screen, otherwise as a toast.
+    // Status messages appear as a toast (the scan pill shows the counts).
     final msg = ctrl.statusMessage;
     if (msg != null && msg != _lastStatus && mounted) {
       _lastStatus = msg;
-      final shownOnFinish = _finish != null && _finishDetail == msg;
       Future.microtask(() {
         if (!mounted) return;
-        if (!shownOnFinish && ModalRoute.of(context)?.isCurrent == true) {
+        if (ModalRoute.of(context)?.isCurrent == true) {
           showNocturneToast(context, msg);
         }
         if (ctrl.statusMessage == msg && ctrl.errorMessage == null) {
@@ -196,10 +200,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (!mounted) return;
 
-    setState(() {
-      _userScan = true;
-      _scanExpanded = true;
-    });
+    _dismissFinish();
+    setState(() => _userScan = true);
     await ctrl.scanEmails(firstTimeStartDate: startDate);
   }
 
@@ -215,10 +217,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     if (!mounted) return;
+    _dismissFinish();
     setState(() {
       _onboarding = false;
       _userScan = true;
-      _scanExpanded = true;
     });
     await ctrl.scanEmails(firstTimeStartDate: date);
   }
@@ -432,13 +434,13 @@ class _HomeScreenState extends State<HomeScreen> {
         final diagState = 'initialized=${ctrl.isInitialized} '
             'signedIn=${ctrl.user != null} jobs=${allJobs.length} '
             'onboarding=$_onboarding scanning=${ctrl.isScanning} '
-            'scanExpanded=$_scanExpanded finishScreen=${_finish != null} '
+            'scanPillDone=${_finish != null} '
             'dockShouldHide=$_shouldHideDock dockHidden=${TracklyPrefs.dockHidden.value}';
         if (diagState != _diagState) {
           _diagState = diagState;
           AppLogger.instance.diag('Jobs screen state: $diagState');
         }
-        if (_onboarding == true && !ctrl.isScanning && _finish == null) {
+        if (_onboarding == true && !ctrl.isScanning) {
           return OnboardingScreen(
             controller: ctrl,
             onStartScan: _startFromOnboarding,
@@ -522,42 +524,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            if (ctrl.isScanning && !_scanExpanded)
+            if (ctrl.isScanning || _finish != null)
               Positioned(
                 top: MediaQuery.paddingOf(context).top + 64,
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: ScanMiniPill(
-                    percent: visual.percent,
+                  child: ScanPill(
+                    scanning: ctrl.isScanning ? visual : null,
                     stopping: ctrl.isStoppingScan,
-                    onExpand: () => setState(() => _scanExpanded = true),
                     onStop: ctrl.stopScan,
+                    finished: _finish,
+                    onDismiss: _dismissFinish,
                   ),
-                ),
-              ),
-            if (ctrl.isScanning && _scanExpanded)
-              Positioned.fill(
-                child: ScanRadarScreen(
-                  v: visual,
-                  stopping: ctrl.isStoppingScan,
-                  onStop: ctrl.stopScan,
-                  onMinimise: () => setState(() => _scanExpanded = false),
-                ),
-              ),
-            if (_finish != null)
-              Positioned.fill(
-                child: ScanFinishScreen(
-                  added: _finish!.$1,
-                  updated: _finish!.$2,
-                  detail: _finishDetail,
-                  onDone: () {
-                    setState(() {
-                      _finish = null;
-                      _finishDetail = null;
-                    });
-                    _syncDock();
-                  },
                 ),
               ),
           ],
@@ -697,10 +676,10 @@ class _HomeScreenState extends State<HomeScreen> {
           if (ctrl.isScanning)
             NocturneIconButton(
               icon: Icons.refresh_rounded,
-              tooltip: 'Open scan progress',
+              tooltip: 'Scanning',
               color: TracklyColors.success,
               spinning: true,
-              onPressed: () => setState(() => _scanExpanded = true),
+              onPressed: () {},
             )
           else
             NocturneIconButton(
