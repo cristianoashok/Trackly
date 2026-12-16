@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (gitignored) and fill it in.
+# Never commit key.properties or the .jks file.
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=trackly
+storeFile=C:/Users/Z/trackly-release.jks
