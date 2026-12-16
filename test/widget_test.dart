@@ -25,6 +25,7 @@ import 'package:trackly/ui/screens/trash_bin_screen.dart';
 import 'package:trackly/ui/theme/trackly_theme.dart';
 import 'package:trackly/ui/widgets/glass_surface.dart';
 import 'package:trackly/ui/widgets/job_detail_sheet.dart';
+import 'package:trackly/ui/widgets/nocturne_widgets.dart';
 
 class _InMemorySettingsService extends SettingsService {
   TracklyCloudData _cloudData = TracklyCloudData.empty();
@@ -116,6 +117,13 @@ class _InMemorySettingsService extends SettingsService {
       _autoScanMinutes = minutes;
 }
 
+/// Pumps long enough for sheets, dialogs and page routes to finish opening.
+/// (pumpAndSettle never settles on screens with a spinner or countdown.)
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
 void main() {
   testWidgets('HomeScreen renders Trackly header without manual Add Job or Drive sync icon',
       (WidgetTester tester) async {
@@ -133,9 +141,10 @@ void main() {
       ),
     );
 
-    expect(find.text('Trackly'), findsOneWidget);
-    expect(find.text('Welcome to Trackly'), findsOneWidget);
-    expect(find.text('Scan Emails'), findsOneWidget);
+    expect(find.byType(TracklyLogoMark), findsOneWidget);
+    expect(find.byTooltip('Scan emails'), findsOneWidget);
+    expect(find.text('No applications yet'), findsOneWidget);
+    expect(find.text('Scan my emails'), findsOneWidget);
     expect(find.text('Add Job'), findsNothing);
     expect(find.text('Preview Sample Data'), findsNothing);
     expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
@@ -175,14 +184,18 @@ void main() {
       ),
     );
 
-    expect(find.text('Stripe'), findsOneWidget);
+    // Stripe can also appear in Next up (it is an interview).
+    expect(find.text('Stripe'), findsWidgets);
     expect(find.text('Acme'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Interview (1)'));
-    await tester.tap(find.text('Interview (1)'));
+    // Tap the "Interview" status chip (Next up and the job row also show
+    // the word "Interview").
+    final interviewChip = find.widgetWithText(NocturnePill, 'Interview');
+    await tester.ensureVisible(interviewChip);
+    await tester.tap(interviewChip);
     await tester.pump();
 
-    expect(find.text('Stripe'), findsOneWidget);
+    expect(find.text('Stripe'), findsWidgets);
     expect(find.text('Acme'), findsNothing);
   });
 
@@ -203,28 +216,24 @@ void main() {
       ),
     );
 
-    expect(find.text('Trackly Settings'), findsOneWidget);
-    expect(find.text('Google Account (Gmail + Drive Sync)'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('AI Email Reader'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('AI Email Reader'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('ACCOUNT & AI'), findsOneWidget);
+    expect(find.text('Google account'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.text('Deep Diagnostic Logs'),
+      find.text('Diagnostic logging'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Deep Diagnostic Logs'), findsOneWidget);
+    expect(find.text('Diagnostic logging'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.text('Privacy, Permissions & Terms'),
+      find.text('Privacy policy & terms'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Privacy, Permissions & Terms'), findsOneWidget);
+    expect(find.text('Privacy policy & terms'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('LogsScreen displays and filters deep diagnostic logs safely',
@@ -247,7 +256,8 @@ void main() {
     expect(find.textContaining('OAuth test event'), findsOneWidget);
     expect(find.textContaining('Drive test error'), findsOneWidget);
 
-    await tester.tap(find.text('OAuth (1)'));
+    // Category chips show the name and the count separately.
+    await tester.tap(find.text('OAuth'));
     await tester.pump();
 
     expect(find.textContaining('OAuth test event'), findsOneWidget);
@@ -265,22 +275,23 @@ void main() {
     );
 
     if (AppOAuthConfig.hasBundledCredentials) {
-      expect(find.text('Sign in with Google'), findsOneWidget);
-      expect(find.text('Load OAuth Config JSON'), findsNothing);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Load'), findsNothing);
     } else {
-      await tester.tap(find.text('Load OAuth Config JSON'));
-      await tester.pumpAndSettle();
+      await tester.tap(find.text('Load'));
+      await _settle(tester);
 
       await tester.enterText(
         find.byType(TextField).last,
         '{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-testsecret123"}}',
       );
-      await tester.tap(find.text('Import & Hide'));
-      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import & hide'));
+      await _settle(tester);
 
       expect(controller.googleClientId, '123.apps.googleusercontent.com');
       expect(controller.googleClientSecret, 'GOCSPX-testsecret123');
-      expect(find.text('Sign in with Google'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Load'), findsNothing);
       expect(find.textContaining('123.apps.googleusercontent.com'), findsNothing);
       expect(find.textContaining('GOCSPX-testsecret123'), findsNothing);
     }
@@ -306,41 +317,37 @@ void main() {
       ),
     );
 
-    expect(find.text('1. Google Connected'), findsOneWidget);
-    expect(find.text('2. AI Reader Ready'), findsOneWidget);
-    expect(find.text('Google Gemini API Key Saved ✓'), findsOneWidget);
+    expect(find.text('user@gmail.com'), findsOneWidget);
+    expect(find.text('Google Gemini'), findsOneWidget);
+    expect(find.text('API key saved on this device'), findsOneWidget);
 
-    // No OAuth credentials, dropdowns, or previously saved AI key appear in UI.
+    // No OAuth credentials or previously saved AI key appear in UI.
     expect(find.textContaining('OAuth Credentials'), findsNothing);
     expect(find.textContaining('source.apps.googleusercontent.com'), findsNothing);
     expect(find.textContaining('GOCSPX-sourceSecret123'), findsNothing);
     expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
 
     // Replace starts blank (never pre-fills the old secret).
-    await Scrollable.ensureVisible(
-      tester.element(find.text('Replace')),
-      alignment: 0.5,
-    );
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Replace'));
     await tester.tap(find.text('Replace'));
-    await tester.pumpAndSettle();
-    expect(find.text('Save API Key'), findsOneWidget);
+    await _settle(tester);
+    expect(find.text('Save API key'), findsOneWidget);
     expect(find.textContaining('AIza-source-gemini-key'), findsNothing);
+    final keyField = tester.widget<TextField>(find.byWidgetPredicate((w) =>
+        w is TextField &&
+        w.decoration?.labelText == 'Google Gemini API key'));
+    expect(keyField.controller?.text, isEmpty);
 
-    await Scrollable.ensureVisible(
-      tester.element(find.text('Cancel')),
-      alignment: 0.5,
+    // Remove clears the saved key.
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        home: SettingsScreen(controller: controller),
+      ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    await Scrollable.ensureVisible(
-      tester.element(find.text('Remove')),
-      alignment: 0.5,
-    );
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Remove'));
     await tester.tap(find.text('Remove'));
-    await tester.pumpAndSettle();
+    await _settle(tester);
     expect(controller.activeApiKey, isEmpty);
   });
 
@@ -414,23 +421,19 @@ void main() {
       ),
     );
 
+    // Acme Labs can also appear in Next up, so the list row is the last one.
     // Default: Latest Update -> Zebra Corp first.
     final zebraYDefault = tester.getTopLeft(find.text('Zebra Corp')).dy;
-    final acmeYDefault = tester.getTopLeft(find.text('Acme Labs')).dy;
+    final acmeYDefault = tester.getTopLeft(find.text('Acme Labs').last).dy;
     expect(zebraYDefault, lessThan(acmeYDefault));
 
     // Switch sort to Company A-Z -> Acme Labs first.
-    await tester.tap(find.byIcon(Icons.sort_rounded));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.ancestor(
-        of: find.text('Company A–Z'),
-        matching: find.byType(InkWell),
-      ).first,
-    );
-    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Sort jobs (Latest Update)'));
+    await _settle(tester);
+    await tester.tap(find.text('Company A–Z'));
+    await _settle(tester);
 
-    final acmeYSorted = tester.getTopLeft(find.text('Acme Labs')).dy;
+    final acmeYSorted = tester.getTopLeft(find.text('Acme Labs').last).dy;
     final zebraYSorted = tester.getTopLeft(find.text('Zebra Corp')).dy;
     expect(acmeYSorted, lessThan(zebraYSorted));
     expect(tester.takeException(), isNull);
@@ -501,27 +504,22 @@ void main() {
     );
 
     // 1. Edit Company & Role.
-    await tester.tap(find.byTooltip('Edit Company & Role'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit company and role'));
+    await _settle(tester);
     await tester.enterText(
       find.widgetWithText(TextField, 'BlackRock Inc'),
       'BlackRock',
     );
     await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
+    await _settle(tester);
 
     expect(controller.data.jobs.first.company, 'BlackRock');
 
     // 2. Merge duplicate job into job_main.
-    await tester.scrollUntilVisible(
-      find.text('Merge'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Merge'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Merge duplicate'));
+    await _settle(tester);
     await tester.tap(find.text('Associate, Product Manager'));
-    await tester.pumpAndSettle();
+    await _settle(tester);
 
     expect(controller.data.jobs.length, 1);
     final merged = controller.data.jobs.single;
@@ -590,8 +588,9 @@ void main() {
     controller.notifyListeners();
     await tester.pump();
 
-    expect(find.text('Stop'), findsOneWidget);
-    await tester.tap(find.text('Stop'));
+    // The scan pill in the header has the Stop button.
+    expect(find.byTooltip('Stop scan'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop scan'));
     await tester.pump();
     expect(controller.isStoppingScan, isTrue);
 
@@ -602,7 +601,7 @@ void main() {
 
     // 2. Tapping a job card opens Timeline, Status & Notes directly and shows email line.
     await tester.tap(find.text('BlackRock'));
-    await tester.pumpAndSettle();
+    await _settle(tester);
     expect(find.text('Timeline'), findsOneWidget);
     expect(
       find.textContaining(
@@ -610,25 +609,28 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close details'));
+    await _settle(tester);
 
-    // 3. Long-pressing a job card opens Quick Action popup with Priority + Move to Delete Bin.
+    // 3. Long-pressing a job card opens the quick menu with Priority, Edit
+    // and Bin (the menu's items come after the status chips).
     await tester.longPress(find.text('BlackRock'));
-    await tester.pumpAndSettle();
-    expect(find.text('Mark as Priority'), findsOneWidget);
-    expect(find.text('Move to Delete Bin'), findsOneWidget);
-    expect(find.text('Edit Company & Role'), findsOneWidget);
+    await _settle(tester);
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Bin'), findsOneWidget);
 
-    await tester.tap(find.text('Mark as Priority'));
-    await tester.pumpAndSettle();
+    // Tap the menu's round star button (its label sits below the circle).
+    await tester.tap(
+        find.widgetWithIcon(NocturneTappable, Icons.star_outline_rounded));
+    await _settle(tester);
     expect(controller.data.jobs.single.isPriority, isTrue);
 
-    // 4. Even when Rejected, a Priority job appears in the Priority filter tab.
-    await tester.tap(find.text('Priority (1)'));
-    await tester.pumpAndSettle();
+    // 4. Even when Rejected, a Priority job appears in the Priority filter.
+    await tester.tap(find.text('Priority').first);
+    await _settle(tester);
     expect(find.text('BlackRock'), findsOneWidget);
-    expect(find.text('Rejected'), findsOneWidget);
+    // The "Rejected" status chip plus the job's own status label.
+    expect(find.text('Rejected'), findsNWidgets(2));
 
     // 5. SettingsScreen Auto-Scan Schedule toggle + interval chips.
     await tester.pumpWidget(
@@ -637,31 +639,18 @@ void main() {
       ),
     );
     await tester.scrollUntilVisible(
-      find.text('Auto-scan inbox & sync Drive'),
+      find.text('Auto-scan'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await Scrollable.ensureVisible(
-      tester.element(find.text('Auto-scan inbox & sync Drive')),
-      alignment: 0.5,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Auto-scan inbox & sync Drive'));
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(NocturneToggle).first);
+    await tester.tap(find.byType(NocturneToggle).first);
+    await _settle(tester);
     expect(controller.autoScanEnabled, isTrue);
 
-    await tester.scrollUntilVisible(
-      find.text('15 min'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await Scrollable.ensureVisible(
-      tester.element(find.text('15 min')),
-      alignment: 0.5,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('15 min'));
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('15m'));
+    await tester.tap(find.text('15m'));
+    await _settle(tester);
     expect(controller.autoScanIntervalMinutes, 15);
   });
 
@@ -721,7 +710,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Delete Bin (2)'), findsOneWidget);
+    expect(find.text('Delete bin (2)'), findsOneWidget);
     expect(find.text('Stripe'), findsOneWidget);
     expect(find.text('Notion'), findsOneWidget);
 
@@ -732,10 +721,12 @@ void main() {
     expect(controller.data.trashedJobs.map((j) => j.company), ['Stripe']);
 
     // Delete All clears remaining bin items and tombstones them.
-    await tester.tap(find.text('Delete All'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete All'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete all'));
+    await _settle(tester);
+    expect(find.text('Empty Delete Bin?'), findsOneWidget);
+    // The confirm button in the dialog.
+    await tester.tap(find.text('Delete all').last);
+    await _settle(tester);
 
     expect(controller.data.trashedJobs, isEmpty);
     expect(controller.data.deletedJobIds, contains('j1'));
@@ -896,18 +887,18 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await _settle(tester);
 
-    expect(find.text('About BlackRock'), findsOneWidget);
+    expect(find.text('Company'), findsOneWidget);
+    expect(find.text('Share price'), findsOneWidget);
+    expect(find.text('Last profit'), findsOneWidget);
     expect(find.textContaining('investment company that manages money'), findsOneWidget);
     expect(find.textContaining('BLK • \$950.00 USD', findRichText: true), findsOneWidget);
     expect(find.textContaining('\$6.4B (2024)', findRichText: true), findsOneWidget);
 
-    // Update status via Dropdown.
-    await tester.tap(find.byType(DropdownButtonFormField<JobStatus>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Interview').last);
-    await tester.pumpAndSettle();
+    // Update status by tapping the Interview step on the status track.
+    await tester.tap(find.bySemanticsLabel('Set status to Interview'));
+    await _settle(tester);
     expect(controller.data.jobs.single.status, JobStatus.interview);
   });
 
@@ -933,7 +924,8 @@ void main() {
 
   testWidgets('InsightsScreen renders response stats, funnel, and upcoming deadlines & links',
       (WidgetTester tester) async {
-    final now = DateTime(2026, 12, 9);
+    // Upcoming only lists future deadlines, so this test uses today's date.
+    final now = DateTime.now();
     final controller = TracklyController(settings: _InMemorySettingsService())
       ..isInitialized = true
       ..data = TracklyCloudData(
@@ -970,12 +962,25 @@ void main() {
         home: InsightsScreen(controller: controller),
       ),
     );
-    await tester.pumpAndSettle();
+    await _settle(tester);
 
-    expect(find.text('Stats & Deadlines'), findsOneWidget);
-    expect(find.text('50%'), findsNWidgets(2)); // 50% response rate & 50% interview+ rate
-    expect(find.text('Upcoming Deadlines & Calls (1)'), findsOneWidget);
-    expect(find.textContaining('Stripe • Recruiter interview'), findsOneWidget);
+    expect(find.text('Insights'), findsOneWidget);
+    expect(find.text('2 applications tracked'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget); // response rate
+    expect(find.text('Response rate'), findsOneWidget);
+    expect(find.text('Funnel'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Upcoming (1)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Upcoming (1)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Open'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Recruiter interview'), findsOneWidget);
     expect(find.text('Open'), findsOneWidget);
   });
 
@@ -1016,13 +1021,13 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await _settle(tester);
 
-    expect(find.text('Deadlines, Recruiter & Links'), findsOneWidget);
+    expect(find.text('Recruiter screen'), findsOneWidget);
     expect(find.textContaining('Alex Rivera • alex@stripe.com'), findsOneWidget);
-    expect(find.text('Open Test / Call'), findsOneWidget);
-    expect(find.text('Email Recruiter'), findsOneWidget);
-    expect(find.text('Open Portal'), findsOneWidget);
+    expect(find.text('Open test / call'), findsOneWidget);
+    expect(find.text('Email recruiter'), findsOneWidget);
+    expect(find.text('Open portal'), findsOneWidget);
   });
 
   testWidgets('SettingsScreen supports ChatGPT, Claude, and Copilot with active badges and endpoint editing',
@@ -1038,29 +1043,24 @@ void main() {
       ),
     );
 
-    await tester.scrollUntilVisible(
-      find.text('AI Email Reader'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    // Open the AI reader picker and switch to Copilot (GitHub / Azure).
+    await tester.tap(find.text('Change').first);
+    await _settle(tester);
+    expect(find.text('AI email reader'), findsOneWidget);
+    expect(find.text('ChatGPT (OpenAI)'), findsOneWidget);
+    expect(find.text('Claude (Anthropic)'), findsOneWidget);
+    expect(find.text('Copilot (GitHub / Azure)'), findsOneWidget);
+    expect(find.text('Basic Mode (No AI)'), findsOneWidget);
 
-    // Switch provider to Copilot (GitHub / Azure).
-    await tester.tap(find.byType(DropdownButtonFormField<AiProviderType>));
-    await tester.pumpAndSettle();
-    expect(find.text('Listed • Coming Next'), findsNothing);
-    expect(find.text('Active • OpenAI'), findsOneWidget);
-    expect(find.text('Active • Anthropic'), findsOneWidget);
-    expect(find.text('Active • GitHub / Azure'), findsOneWidget);
-
-    await tester.tap(find.text('Copilot (GitHub / Azure)').last);
-    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copilot (GitHub / Azure)'));
+    await _settle(tester);
 
     expect(controller.selectedProvider, AiProviderType.copilot);
     expect(
       find.byWidgetPredicate(
         (w) =>
             w is TextField &&
-            w.decoration?.labelText == 'Copilot / GitHub Models Endpoint',
+            w.decoration?.labelText == 'Copilot / GitHub Models endpoint',
       ),
       findsOneWidget,
     );
@@ -1108,12 +1108,12 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _settle(tester);
 
       expect(find.byType(TracklyBackdrop), findsOneWidget);
-      expect(find.byType(FrostedAppBar), findsOneWidget);
+      expect(find.byType(TracklyLogoMark), findsOneWidget);
       expect(find.byType(GlassSurface), findsWidgets);
-      expect(find.text('Stripe'), findsOneWidget);
+      expect(find.text('Stripe'), findsWidgets);
       expect(tester.takeException(), isNull);
     }
   });
