@@ -178,8 +178,6 @@ class TracklyController extends ChangeNotifier {
     await _settings.saveCalmMode(enabled);
   }
 
-  bool get hasBundledGoogleOAuth => AppOAuthConfig.hasBundledCredentials;
-
   String get effectiveGoogleClientId => AppOAuthConfig.hasBundledCredentials
       ? AppOAuthConfig.defaultGoogleClientId.trim()
       : googleClientId.trim();
@@ -503,7 +501,6 @@ class TracklyController extends ChangeNotifier {
     }
 
     isScanning = true;
-    AppLogger.instance.diag('Scan STARTED (provider ${selectedProvider.name})');
     isStoppingScan = false;
     _scanCancelRequested = false;
     errorMessage = null;
@@ -551,12 +548,6 @@ class TracklyController extends ChangeNotifier {
         copilotEndpoint: copilotEndpoint,
         isCancelled: () => _scanCancelRequested,
         onProgress: (progress) {
-          final msg = progress.message;
-          if (msg != scanProgress?.message) {
-            AppLogger.instance.diag(
-                'Scan: $msg (checked ${progress.totalListed}, AI ${progress.analyzedWithAi}, '
-                '+${progress.jobsAdded}/~${progress.jobsUpdated})');
-          }
           scanProgress = progress;
           _notifyProgress();
         },
@@ -657,49 +648,12 @@ class TracklyController extends ChangeNotifier {
     } finally {
       await _setKeepScreenOn(false);
       isScanning = false;
-      AppLogger.instance.diag('Scan ENDED (error=${errorMessage != null}, status=${statusMessage ?? '-'})');
       isStoppingScan = false;
       _scanCancelRequested = false;
       scanProgress = null;
       notifyListeners();
     }
   }
-
-  Future<void> addManualJob({
-    required String company,
-    required String role,
-    required JobStatus status,
-    required DateTime appliedDate,
-    String note = '',
-  }) async {
-    final now = DateTime.now();
-    final cleanNote =
-        note.trim().isNotEmpty ? note.trim() : 'Added manually (${status.label})';
-    final job = JobApplication(
-      id: 'manual_${now.microsecondsSinceEpoch}',
-      company: company.trim(),
-      role: role.trim().isEmpty ? 'General Role' : role.trim(),
-      status: status,
-      appliedDate: appliedDate,
-      lastUpdated: now,
-      latestNote: cleanNote,
-      timeline: [
-        JobTimelineEvent(
-          status: status,
-          date: appliedDate,
-          note: cleanNote,
-        ),
-      ],
-    );
-
-    final updated = [job, ...data.jobs];
-    data = data.copyWith(jobs: updated, updatedAt: now);
-    await _settings.saveCloudData(data);
-    statusMessage = 'Added ${job.company} (${job.status.label}).';
-    notifyListeners();
-    await syncWithDrive(silent: true);
-  }
-
   Future<void> updateJobStatus({
     required String jobId,
     required JobStatus newStatus,

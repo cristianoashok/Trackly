@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Design 2 "Nocturne" design tokens (pure AMOLED black, four surface levels,
-/// flat status colours, no glows). See docs/UI_HANDOFF_DESIGN2.md for the spec.
+/// flat status colours, no glows).
 class TracklyColors {
   TracklyColors._();
 

@@ -51,3 +51,6 @@ app.*.map.json
 secrets/*
 !secrets/dart_defines.example.json
 
+
+# AI coding-assistant skill packs (local tooling, not part of the app)
+.agents/

@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../config/build_info.dart';
 import '../../services/app_logger.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/nocturne_widgets.dart';
@@ -34,8 +33,6 @@ class _LogsScreenState extends State<LogsScreen> {
         return TracklyColors.test;
       case LogCategory.app:
         return TracklyColors.text2;
-      case LogCategory.diag:
-        return TracklyColors.text3;
     }
   }
 
@@ -86,16 +83,6 @@ class _LogsScreenState extends State<LogsScreen> {
                 constraints: const BoxConstraints(maxWidth: 860),
                 child: Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Build $kBuildLabel · newest first · saved across restarts',
-                          style: kMono.copyWith(fontSize: 11),
-                        ),
-                      ),
-                    ),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),

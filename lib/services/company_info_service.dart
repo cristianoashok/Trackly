@@ -30,14 +30,6 @@ class CompanyProfile {
     this.sourceUrl,
   });
 
-  bool get hasFacts =>
-      industry != null ||
-      headquarters != null ||
-      founded != null ||
-      employees != null ||
-      sharePrice != null ||
-      revenue != null ||
-      netIncome != null;
 }
 
 /// Fetches concise, plain-language company background from public Wikipedia,
