@@ -515,11 +515,21 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_selectedFilter != null) return j.status == _selectedFilter;
       return true;
     }).toList();
+    // Next up always keeps its slot (empty while searching), so the search
+    // field stays at the same position in the list. If the slot came and
+    // went, Flutter rebuilt the search field on the first letter typed and
+    // the keyboard closed.
     final header = <Widget>[
-      _buildPipeline(allJobs),
-      if (upcoming.isNotEmpty && _searchQuery.trim().isEmpty)
-        _buildNextUp(upcoming),
-      _buildSearchAndFilters(allJobs),
+      KeyedSubtree(
+        key: const ValueKey('next-up'),
+        child: upcoming.isNotEmpty && _searchQuery.trim().isEmpty
+            ? _buildNextUp(upcoming)
+            : const SizedBox(width: double.infinity, height: 16),
+      ),
+      KeyedSubtree(
+        key: const ValueKey('search'),
+        child: _buildSearchAndFilters(allJobs),
+      ),
     ];
 
     if (TracklyPrefs.boardView.value && filteredJobs.isNotEmpty) {
@@ -654,69 +664,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // --------------------------------------------------------------- pipeline
-
-  Widget _buildPipeline(List<JobApplication> allJobs) {
-    final total = allJobs.length;
-    int countFor(JobStatus s) => allJobs.where((j) => j.status == s).length;
-    final inPlay = total - countFor(JobStatus.rejected);
-    final responded = total - countFor(JobStatus.applied);
-    final response = total == 0 ? 0 : ((responded * 100) / total).round();
-    final priority = allJobs.where((j) => j.isPriority).length;
-
-    final shownCount = _priorityOnly
-        ? priority
-        : (_selectedFilter != null ? countFor(_selectedFilter!) : total);
-    final label = _priorityOnly
-        ? 'Priority'
-        : (_selectedFilter?.label ?? 'Applications');
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              CountUpText(
-                shownCount,
-                id: 'home_total',
-                style: const TextStyle(
-                  fontFamily: TracklyTheme.fontDisplay,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                  height: 1,
-                  color: TracklyColors.text,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                label.toUpperCase(),
-                style: const TextStyle(
-                  fontSize: 12,
-                  letterSpacing: 1.4,
-                  color: TracklyColors.text3,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '$inPlay in play · $response% response · $priority priority',
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: kMono.copyWith(color: TracklyColors.text2),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   // --------------------------------------------------------------- next up
 
   /// Everything that needs action: jobs with a future deadline (soonest
@@ -755,7 +702,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNextUp(List<JobApplication> upcoming) {
     final page = _nextUpPage.clamp(0, upcoming.length - 1);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(top: 16, bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

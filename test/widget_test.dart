@@ -1117,4 +1117,63 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets('Search keeps the keyboard open while Next up hides and shows',
+      (WidgetTester tester) async {
+    final now = DateTime.now();
+    final controller = TracklyController(settings: _InMemorySettingsService())
+      ..isInitialized = true
+      ..data = TracklyCloudData(
+        updatedAt: now,
+        jobs: [
+          JobApplication(
+            id: 'n1',
+            company: 'QuikrSignal',
+            role: 'PM',
+            status: JobStatus.test,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Assessment',
+          ),
+          JobApplication(
+            id: 'n2',
+            company: 'Acme',
+            role: 'Support',
+            status: JobStatus.applied,
+            appliedDate: now,
+            lastUpdated: now,
+            latestNote: 'Applied',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(controller: controller)),
+    );
+    expect(find.text('NEXT UP'), findsOneWidget);
+    // The old "N applications · in play" line is gone.
+    expect(find.text('APPLICATIONS'), findsNothing);
+
+    bool searchFocused() => tester
+        .widget<EditableText>(find.byType(EditableText))
+        .focusNode
+        .hasFocus;
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(searchFocused(), isTrue);
+
+    // Typing hides Next up; the field must keep focus.
+    await tester.enterText(find.byType(TextField), 'a');
+    await tester.pump();
+    expect(find.text('NEXT UP'), findsNothing);
+    expect(searchFocused(), isTrue);
+
+    // Clearing brings Next up back; still focused.
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(find.text('NEXT UP'), findsOneWidget);
+    expect(searchFocused(), isTrue);
+  });
 }
