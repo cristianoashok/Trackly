@@ -495,13 +495,13 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
   // --------------------------------------------------------------- timeline
 
   Widget _buildTimeline(JobApplication liveJob, DateFormat dateFmt) {
-    if (liveJob.timeline.isEmpty) {
+    if (liveJob.visibleTimeline.isEmpty) {
       return const Text(
         'No timeline events recorded yet.',
         style: TextStyle(color: TracklyColors.text3),
       );
     }
-    final events = liveJob.timeline.reversed.toList();
+    final events = liveJob.visibleTimeline.reversed.toList();
     return Column(
       children: [
         for (var i = 0; i < events.length; i++)
@@ -530,7 +530,10 @@ class _JobDetailSheetState extends State<JobDetailSheet> {
                     shape: BoxShape.circle,
                     border: Border.all(color: accent),
                   ),
-                  child: Icon(event.status.icon, size: 15, color: accent),
+                  child: Icon(
+                      event.done ? Icons.check_rounded : event.status.icon,
+                      size: 15,
+                      color: accent),
                 ),
                 if (!last)
                   Expanded(

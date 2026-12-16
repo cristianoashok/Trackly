@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/trackly_theme.dart';
@@ -39,7 +37,7 @@ class ScanVisual {
       : (aiRead > 0 ? 'Reading with $providerName' : 'Scanning inbox');
 }
 
-/// The only scan UI: a small pill at the top of the Jobs screen.
+/// The only scan UI: a small pill in the Jobs screen header.
 ///
 /// While scanning it shows the phase, the percentage and a Stop button.
 /// When the scan ends it turns into "Scan complete · X added · Y updated"
@@ -69,11 +67,11 @@ class ScanPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width =
-        (MediaQuery.sizeOf(context).width - 32).clamp(200.0, 360.0).toDouble();
     final v = scanning;
     final done = v == null && finished != null;
 
+    return LayoutBuilder(builder: (context, constraints) {
+    final width = constraints.maxWidth.clamp(0.0, 360.0).toDouble();
     return RepaintBoundary(
       child: Semantics(
         liveRegion: true,
@@ -84,7 +82,7 @@ class ScanPill extends StatelessWidget {
             onTap: done ? onDismiss : null,
             child: Container(
               width: width,
-              height: 48,
+              height: 44,
               padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
               decoration: BoxDecoration(
                 color: TracklyColors.glass,
@@ -112,11 +110,11 @@ class ScanPill extends StatelessWidget {
                   Expanded(
                     child: Text(
                       done
-                          ? 'Scan complete · ${finished!.$1} added · '
+                          ? 'Done · ${finished!.$1} new · '
                               '${finished!.$2} updated'
                           : stopping
                               ? 'Stopping…'
-                              : '${v!.phase} · ${v.percent}%',
+                              : '${v!.percent}% · ${v.phase}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -130,14 +128,14 @@ class ScanPill extends StatelessWidget {
                   const SizedBox(width: 8),
                   if (done)
                     NocturneIconButton(
-                      size: 36,
+                      size: 32,
                       icon: Icons.close_rounded,
                       tooltip: 'Dismiss',
                       onPressed: onDismiss,
                     )
                   else
                     NocturneIconButton(
-                      size: 36,
+                      size: 32,
                       icon: Icons.stop_rounded,
                       tooltip: 'Stop scan',
                       color: TracklyColors.rejected,
@@ -151,5 +149,6 @@ class ScanPill extends StatelessWidget {
         ),
       ),
     );
+    });
   }
 }

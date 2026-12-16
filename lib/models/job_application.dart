@@ -97,6 +97,11 @@ class JobTimelineEvent {
   final String? emailSubject;
   final String? emailId;
 
+  /// True for a "you finished this step" mark the user added (e.g.
+  /// "Assessment 1 taken"), not an email. While it is the newest event the
+  /// job waits for its result; any later email makes the job active again.
+  final bool done;
+
   const JobTimelineEvent({
     required this.status,
     required this.date,
@@ -104,6 +109,7 @@ class JobTimelineEvent {
     this.evidenceQuote,
     this.emailSubject,
     this.emailId,
+    this.done = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -114,6 +120,7 @@ class JobTimelineEvent {
           'evidenceQuote': evidenceQuote,
         if (emailSubject != null) 'emailSubject': emailSubject,
         if (emailId != null) 'emailId': emailId,
+        if (done) 'done': true,
       };
 
   factory JobTimelineEvent.fromJson(Map<String, dynamic> json) {
@@ -125,6 +132,7 @@ class JobTimelineEvent {
       evidenceQuote: (json['evidenceQuote'] as String?)?.trim(),
       emailSubject: json['emailSubject'] as String?,
       emailId: json['emailId'] as String?,
+      done: json['done'] == true,
     );
   }
 }
@@ -257,6 +265,66 @@ class JobApplication {
       timeline: sortedTimeline,
     );
   }
+
+  // "Step finished" marks carry emailId 'done:<id>'. Undoing one adds a
+  // tombstone 'undo:done:<id>' instead of deleting it, so the undo survives
+  // the timeline union when merging with the Google Drive copy.
+  static bool _isTombstone(JobTimelineEvent e) =>
+      e.emailId?.startsWith('undo:') == true;
+
+  Set<String> get _undoneIds => {
+        for (final e in timeline)
+          if (_isTombstone(e)) e.emailId!.substring(5),
+      };
+
+  /// "Step finished" marks that have not been undone.
+  List<JobTimelineEvent> get doneMarks {
+    final undone = _undoneIds;
+    return timeline
+        .where((e) => e.done && !undone.contains(e.emailId))
+        .toList();
+  }
+
+  /// Timeline as shown to the user (no undo bookkeeping).
+  List<JobTimelineEvent> get visibleTimeline {
+    final undone = _undoneIds;
+    return timeline
+        .where((e) =>
+            !_isTombstone(e) && !(e.done && undone.contains(e.emailId)))
+        .toList();
+  }
+
+  /// The newest "step finished" mark, if it is newer than every email event,
+  /// i.e. the job is waiting for the result of a test or interview.
+  JobTimelineEvent? get waitingSince {
+    if (status != JobStatus.test && status != JobStatus.interview) {
+      return null;
+    }
+    JobTimelineEvent? lastDone;
+    for (final e in doneMarks) {
+      if (lastDone == null || e.date.isAfter(lastDone.date)) lastDone = e;
+    }
+    if (lastDone == null || lastDone.status != status) return null;
+    for (final e in timeline) {
+      if (e.done || _isTombstone(e)) continue;
+      if (!lastDone.date.isAfter(e.date)) return null;
+    }
+    return lastDone;
+  }
+
+  bool get isWaitingForResult => waitingSince != null;
+
+  /// How many times a step of [s] has been marked finished.
+  int doneCount(JobStatus s) => doneMarks.where((e) => e.status == s).length;
+
+  /// Round number of the current test/interview: Assessment 1, 2, 3...
+  /// While waiting, this is the round that was just finished.
+  int get currentRound =>
+      isWaitingForResult ? doneCount(status) : doneCount(status) + 1;
+
+  /// "Assessment" for tests, "Interview" for interviews.
+  String get stageName =>
+      status == JobStatus.test ? 'Assessment' : status.label;
 
   /// Derives a likely official website domain for logo lookup from a sender
   /// email address or clean company name.

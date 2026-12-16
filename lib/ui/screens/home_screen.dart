@@ -468,17 +468,6 @@ class _HomeScreenState extends State<HomeScreen> {
         }).toList();
         _sortJobs(filteredJobs);
 
-        final p = ctrl.scanProgress ?? _lastProgress;
-        final visual = ScanVisual(
-          checked: p?.totalListed ?? 0,
-          skipped: p?.skippedFingerprinted ?? 0,
-          ignored: p?.ignoredNonJob ?? 0,
-          aiRead: p?.analyzedWithAi ?? 0,
-          added: p?.jobsAdded ?? 0,
-          updated: p?.jobsUpdated ?? 0,
-          message: p?.message ?? 'Starting scan...',
-          providerName: ctrl.selectedProvider.displayName,
-        );
 
         return Stack(
           children: [
@@ -524,21 +513,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            if (ctrl.isScanning || _finish != null)
-              Positioned(
-                top: MediaQuery.paddingOf(context).top + 64,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: ScanPill(
-                    scanning: ctrl.isScanning ? visual : null,
-                    stopping: ctrl.isStoppingScan,
-                    onStop: ctrl.stopScan,
-                    finished: _finish,
-                    onDismiss: _dismissFinish,
-                  ),
-                ),
-              ),
           ],
         );
       },
@@ -662,6 +636,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ----------------------------------------------------------------- header
 
+  ScanVisual _scanVisual(TracklyController ctrl) {
+    final p = ctrl.scanProgress ?? _lastProgress;
+    return ScanVisual(
+      checked: p?.totalListed ?? 0,
+      skipped: p?.skippedFingerprinted ?? 0,
+      ignored: p?.ignoredNonJob ?? 0,
+      aiRead: p?.analyzedWithAi ?? 0,
+      added: p?.jobsAdded ?? 0,
+      updated: p?.jobsUpdated ?? 0,
+      message: p?.message ?? 'Starting scan...',
+      providerName: ctrl.selectedProvider.displayName,
+    );
+  }
+
   Widget _buildHeader(TracklyController ctrl) {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
@@ -672,21 +660,29 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         children: [
           const TracklyLogoMark(size: 38),
-          const Spacer(),
-          if (ctrl.isScanning)
-            NocturneIconButton(
-              icon: Icons.refresh_rounded,
-              tooltip: 'Scanning',
-              color: TracklyColors.success,
-              spinning: true,
-              onPressed: () {},
-            )
-          else
-            NocturneIconButton(
-              icon: Icons.radar_rounded,
-              tooltip: 'Scan emails',
-              onPressed: _handleScanEmails,
-            ),
+          // The scan pill sits in the header, centred between the logo and
+          // the scan button, while a scan runs and briefly after it ends.
+          Expanded(
+            child: (ctrl.isScanning || _finish != null)
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Center(
+                      child: ScanPill(
+                        scanning: ctrl.isScanning ? _scanVisual(ctrl) : null,
+                        stopping: ctrl.isStoppingScan,
+                        onStop: ctrl.stopScan,
+                        finished: _finish,
+                        onDismiss: _dismissFinish,
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          NocturneIconButton(
+            icon: Icons.radar_rounded,
+            tooltip: ctrl.isScanning ? 'Scanning' : 'Scan emails',
+            onPressed: ctrl.isScanning ? null : _handleScanEmails,
+          ),
         ],
       ),
     );
@@ -750,73 +746,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          _buildStatusBar(allJobs),
         ],
-      ),
-    );
-  }
-
-  Widget _buildStatusBar(List<JobApplication> allJobs) {
-    final present = JobStatus.values
-        .where((s) => allJobs.any((j) => j.status == s))
-        .toList();
-    if (present.isEmpty) return const SizedBox(height: 12);
-    return LayoutBuilder(
-      builder: (context, c) {
-        const gap = 4.0;
-        final avail =
-            math.max(0.0, c.maxWidth - gap * (present.length - 1));
-        final total = allJobs.length;
-        final raw = [
-          for (final s in present)
-            math.max(10.0,
-                avail * allJobs.where((j) => j.status == s).length / total),
-        ];
-        final sum = raw.fold<double>(0, (a, b) => a + b);
-        final widths = [
-          for (final w in raw) sum <= 0 ? 0.0 : math.max(0.0, w * avail / sum),
-        ];
-        return SizedBox(
-          height: 28,
-          child: Row(
-            children: [
-              for (var i = 0; i < present.length; i++) ...[
-                if (i > 0) const SizedBox(width: gap),
-                _segment(present[i], widths[i],
-                    allJobs.where((j) => j.status == present[i]).length),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _segment(JobStatus s, double width, int count) {
-    final active = !_priorityOnly && _selectedFilter == s;
-    final dim = (_selectedFilter != null || _priorityOnly) && !active;
-    return Semantics(
-      button: true,
-      selected: active,
-      label: '${s.label}, $count ${count == 1 ? 'job' : 'jobs'}. Filter',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _setStatusFilter(s),
-        child: SizedBox(
-          width: width,
-          child: Center(
-            child: AnimatedContainer(
-              duration: TracklyMotion.d(context, TracklyTheme.standardDuration),
-              curve: TracklyTheme.springCurve,
-              height: active ? 12 : 8,
-              decoration: BoxDecoration(
-                color: statusColor(s).withValues(alpha: dim ? 0.28 : 1),
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -825,14 +755,22 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Everything that needs action: jobs with a future deadline (soonest
   /// first), then recent tests and interviews whose email gave no date.
+  /// Steps the user marked as taken go last, as "waiting for the result",
+  /// until a new email for that job arrives.
   List<JobApplication> _upcoming(List<JobApplication> jobs) {
     final now = DateTime.now();
     final cutoff = now.subtract(const Duration(hours: 1));
     final recent = now.subtract(const Duration(days: 21));
     final dated = <JobApplication>[];
     final undated = <JobApplication>[];
+    final waiting = <JobApplication>[];
     for (final j in jobs) {
       if (j.status == JobStatus.rejected) continue;
+      final mark = j.waitingSince;
+      if (mark != null) {
+        if (mark.date.isAfter(recent)) waiting.add(j);
+        continue;
+      }
       final d = j.nextDeadline;
       if (d != null && d.isAfter(cutoff)) {
         dated.add(j);
@@ -844,7 +782,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     dated.sort((a, b) => a.nextDeadline!.compareTo(b.nextDeadline!));
     undated.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
-    return [...dated, ...undated];
+    waiting.sort((a, b) => b.waitingSince!.date.compareTo(a.waitingSince!.date));
+    return [...dated, ...undated, ...waiting];
   }
 
   Widget _buildNextUp(List<JobApplication> upcoming) {
@@ -910,15 +849,28 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildNextUpCard(JobApplication job) {
+    final waiting = job.isWaitingForResult;
+    final stage =
+        job.status == JobStatus.test || job.status == JobStatus.interview;
+    final round = job.currentRound;
     final d = job.nextDeadline;
-    final when = d != null && d.isAfter(DateTime.now()) ? d : null;
-    final label = (job.nextDeadlineLabel ?? '').trim();
-    final fallbackLabel = job.status == JobStatus.test
-        ? 'Assessment'
-        : job.status == JobStatus.interview
-            ? 'Interview'
-            : job.status.label;
-    final color = statusColor(job.status);
+    final when =
+        !waiting && d != null && d.isAfter(DateTime.now()) ? d : null;
+    final emailLabel = (job.nextDeadlineLabel ?? '').trim();
+    final String label;
+    if (waiting) {
+      label = job.status == JobStatus.test
+          ? 'Assessment $round taken'
+          : 'Interview $round done';
+    } else if (stage && round > 1) {
+      // A later round: always say which one, e.g. "Assessment 2".
+      label = '${job.stageName} $round';
+    } else if (emailLabel.isNotEmpty) {
+      label = emailLabel;
+    } else {
+      label = stage ? job.stageName : job.status.label;
+    }
+    final color = waiting ? TracklyColors.success : statusColor(job.status);
     return GlassSurface(
       borderRadius: 20,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -938,7 +890,7 @@ class _HomeScreenState extends State<HomeScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  label.isEmpty ? fallbackLabel : label,
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -959,9 +911,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 Text(
-                  when != null
-                      ? DateFormat('EEE, MMM d · h:mm a').format(when)
-                      : 'No date in the email',
+                  waiting
+                      ? 'Waiting for the result'
+                      : when != null
+                          ? DateFormat('EEE, MMM d · h:mm a').format(when)
+                          : 'No date in the email',
                   maxLines: 1,
                   style: kMono.copyWith(fontSize: 11),
                 ),
@@ -988,14 +942,68 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 6),
               ],
-              NocturneButton(
-                label: 'Open',
-                height: 32,
-                onPressed: () => _openJobDetails(job),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (stage) ...[
+                    _stageDoneButton(job, waiting),
+                    const SizedBox(width: 8),
+                  ],
+                  NocturneButton(
+                    label: 'Open',
+                    height: 32,
+                    onPressed: () => _openJobDetails(job),
+                  ),
+                ],
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  /// Round tick next to "Open": marks the assessment/interview as taken
+  /// (filled green when done; tap again to undo).
+  Widget _stageDoneButton(JobApplication job, bool waiting) {
+    final ctrl = widget.controller;
+    final what = job.status == JobStatus.test ? 'assessment' : 'interview';
+    return Semantics(
+      button: true,
+      toggled: waiting,
+      label: waiting
+          ? 'Marked as taken. Tap to undo'
+          : 'Mark $what as taken',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: waiting ? 'Undo' : 'Mark as taken',
+        child: InkResponse(
+          radius: 22,
+          onTap: () {
+            if (waiting) {
+              ctrl.undoStageDone(job.id);
+            } else {
+              ctrl.markStageDone(job.id);
+            }
+          },
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: waiting ? TracklyColors.success : Colors.transparent,
+              border: Border.all(
+                color: waiting ? TracklyColors.success : TracklyColors.line2,
+                width: 1.5,
+              ),
+            ),
+            child: Icon(
+              Icons.check_rounded,
+              size: 18,
+              color: waiting ? Colors.black : TracklyColors.text2,
+            ),
+          ),
+        ),
       ),
     );
   }

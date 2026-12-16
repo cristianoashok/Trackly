@@ -729,6 +729,70 @@ class TracklyController extends ChangeNotifier {
     await syncWithDrive(silent: true);
   }
 
+  /// Marks the current assessment/interview as finished ("Assessment 1
+  /// taken"), so Next up shows it as waiting for the result. The next email
+  /// for this job makes it active again (e.g. Assessment 2 or an interview).
+  Future<void> markStageDone(String jobId) async {
+    final now = DateTime.now();
+    String? note;
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId || job.isWaitingForResult) return job;
+      if (job.status != JobStatus.test && job.status != JobStatus.interview) {
+        return job;
+      }
+      final round = job.doneCount(job.status) + 1;
+      note = job.status == JobStatus.test
+          ? 'Assessment $round taken'
+          : 'Interview $round done';
+      return job.copyWith(
+        timeline: [
+          ...job.timeline,
+          JobTimelineEvent(
+            status: job.status,
+            date: now,
+            note: note!,
+            emailId: 'done:${now.microsecondsSinceEpoch}',
+            done: true,
+          ),
+        ],
+      );
+    }).toList();
+    if (note == null) return;
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    statusMessage = '$note. Waiting for the result.';
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
+  /// Undoes [markStageDone] for this job's newest finished mark.
+  Future<void> undoStageDone(String jobId) async {
+    final now = DateTime.now();
+    var changed = false;
+    final updatedJobs = data.jobs.map((job) {
+      if (job.id != jobId) return job;
+      final mark = job.waitingSince;
+      if (mark == null) return job;
+      changed = true;
+      return job.copyWith(
+        timeline: [
+          ...job.timeline,
+          JobTimelineEvent(
+            status: mark.status,
+            date: now,
+            note: 'Undid "${mark.note}"',
+            emailId: 'undo:${mark.emailId ?? ''}',
+          ),
+        ],
+      );
+    }).toList();
+    if (!changed) return;
+    data = data.copyWith(jobs: updatedJobs, updatedAt: now);
+    await _settings.saveCloudData(data);
+    notifyListeners();
+    await syncWithDrive(silent: true);
+  }
+
   Future<void> updatePersonalNotes({
     required String jobId,
     required String personalNotes,
