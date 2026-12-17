@@ -21,5 +21,5 @@
 - [ ] **Export jobs (CSV / Excel)** — One-tap export of all jobs, dates, statuses, and notes for career counseling, unemployment tracking, or spreadsheets.
 
 ## Final Launch Stage (After App Is Fully Polished)
-- [ ] **Testing mode (free meanwhile)** — Add any testers' Gmail addresses (like `ashoknathmuthuppandy96@gmail.com`) under Google Cloud **Audience → Test users** (free for up to 100 users).
+- [ ] **Testing mode (free meanwhile)** — Add any testers' Gmail addresses (like `**`) under Google Cloud **Audience → Test users** (free for up to 100 users).
 - [ ] **Public Google OAuth Verification (Option B)** — Push final repo to GitHub, enable GitHub Pages on `/docs` + verify in Search Console, configure Android release keystore, record final app YouTube demo video, and submit Verification Center + CASA review.
